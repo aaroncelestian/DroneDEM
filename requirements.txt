@@ -1,0 +1,39 @@
+# DroneDEM Processing Suite Requirements
+# Core GUI Framework
+PySide6>=6.5.0
+
+# Image Processing and Computer Vision
+pandas>=1.5.0
+numpy>=1.21.0
+matplotlib>=3.5.0
+seaborn>=0.11.0
+Pillow>=9.0.0
+opencv-python>=4.6.0
+scikit-image>=0.19.0
+scipy>=1.9.0
+pyexiv2>=2.8.0
+rawpy>=0.17.0
+
+# Geospatial and Coordinate Systems
+pyproj>=3.5.0
+utm>=0.7.0
+
+# 3D Processing and Visualization
+open3d>=0.17.0
+matplotlib>=3.7.0
+plotly>=5.15.0
+
+# Optimization and Bundle Adjustment
+scikit-learn>=1.3.0
+scikit-image>=0.21.0
+
+# File I/O and Data Formats
+h5py>=3.9.0
+tifffile>=2023.7.0
+rasterio>=1.3.0
+
+# Parallel Processing
+joblib>=1.3.0
+
+# Optional: Enhanced visualization
+seaborn>=0.12.0
