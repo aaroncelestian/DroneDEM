@@ -8,8 +8,8 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
-                               QListWidget, QMessageBox, QPushButton, QSpinBox, QSplitter,
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDoubleSpinBox, QFileDialog,
+                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox, QPushButton, QSpinBox, QSplitter,
                                QStackedWidget, QTableWidget, QTableWidgetItem, QTextEdit,
                                QVBoxLayout, QWidget)
 
@@ -17,6 +17,7 @@ sys.path.append(str(Path(__file__).parent.parent))
 import reconstruction_runner as runner
 from channel_relief import build_relief
 from gui_support import ZoomPanView, existing_run, run_slug
+from topo_map import build_topo_map
 
 
 CHECKLIST = (
@@ -38,16 +39,66 @@ class ReliefWorker(QThread):
 
     def __init__(self, run, bare=False, scale=60.0):
         super().__init__()
-        self.run = Path(run)
+        self.folder = Path(run)
         self.bare = bare
         self.scale = scale
 
     def run(self):
         try:
-            out = build_relief(self.run, scale=self.scale, bare=self.bare, log=self.log_message.emit)
+            out = build_relief(self.folder, scale=self.scale, bare=self.bare, log=self.log_message.emit)
             self.finished_ok.emit(str(out))
         except Exception as error:
             self.failed.emit(str(error))
+
+
+class DetailWorker(QThread):
+    """Rebuilds highlighted areas at a finer point-cloud quality."""
+
+    log_message = Signal(str)
+    progress_updated = Signal(int, str)
+    finished_ok = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, run, options):
+        super().__init__()
+        self.folder = Path(run)
+        self.options = options
+        self.should_stop = False
+
+    def stop(self):
+        self.should_stop = True
+
+    def run(self):
+        try:
+            from detail_rebuild import rebuild_detail
+            result = rebuild_detail(
+                self.folder, self.options, log=self.log_message.emit,
+                progress=self.progress_updated.emit,
+                should_stop=lambda: self.should_stop)
+            self.finished_ok.emit(result)
+        except Exception as error:
+            self.failed.emit(str(error) or type(error).__name__)
+
+
+class TopoWorker(QThread):
+    """Draws a contour map from a finished DEM."""
+
+    log_message = Signal(str)
+    finished_ok = Signal(str)
+    failed = Signal(str)
+
+    def __init__(self, run, interval=None, feet=False):
+        super().__init__()
+        self.folder = Path(run)
+        self.interval = interval
+        self.feet = feet
+
+    def run(self):
+        try:
+            out = build_topo_map(self.folder, self.interval, self.feet, log=self.log_message.emit)
+            self.finished_ok.emit(str(out))
+        except Exception as error:
+            self.failed.emit(str(error) or type(error).__name__)
 
 
 def _flatten(value, prefix=""):
@@ -121,6 +172,9 @@ class MapsTab(QWidget):
         description = QLabel(
             "Review the maps from a finished run. Relief maps remove the broad slope so "
             "small landforms stand out. Use the bare-ground relief for terrain shape. "
+            "Highlight areas that need a finer point cloud. "
+            "Import lidar to compare a USGS DEM with this survey. "
+            "Export maps to save preview pictures, full-resolution pictures and GIS files. "
             "Scroll to zoom and drag to pan. Tables stay usable while a build is running.")
         description.setWordWrap(True)
         layout.addWidget(description)
@@ -136,17 +190,38 @@ class MapsTab(QWidget):
         layout.addLayout(row)
 
         controls = QHBoxLayout()
-        self.relief_btn = QPushButton("Make surface relief maps")
+        self.relief_btn = QPushButton("Relief")
+        self.relief_btn.setToolTip("Make surface relief maps that remove the broad slope.")
         self.relief_btn.clicked.connect(lambda: self.make_relief(False))
-        self.bare_btn = QPushButton("Make bare-ground relief maps")
+        self.bare_btn = QPushButton("Bare relief")
+        self.bare_btn.setToolTip("Make bare-ground relief maps for terrain shape.")
         self.bare_btn.clicked.connect(lambda: self.make_relief(True))
-        self.profile_btn = QPushButton("Add elevation profiles")
+        self.topo_btn = QPushButton("Topo")
+        self.topo_btn.setToolTip("Make a contour map of the bare ground, as a picture, PDF and GIS file.")
+        self.topo_btn.clicked.connect(self.make_topo)
+        self.profile_btn = QPushButton("Profiles")
+        self.profile_btn.setToolTip("Add elevation profiles on the finished map.")
         self.profile_btn.clicked.connect(self.add_profiles)
-        self.pit_btn = QPushButton("Place pits")
+        self.pit_btn = QPushButton("Pits")
+        self.pit_btn.setToolTip("Place pits and trenches on the map.")
         self.pit_btn.clicked.connect(self.add_pits)
-        self.open_btn = QPushButton("Open run folder")
+        self.detail_btn = QPushButton("High-res")
+        self.detail_btn.setToolTip(
+            "Draw areas on the map and rebuild those patches at a finer point-cloud quality.")
+        self.detail_btn.clicked.connect(self.add_detail)
+        self.lidar_btn = QPushButton("Lidar")
+        self.lidar_btn.setToolTip(
+            "Import a USGS lidar DEM, or download 3DEP, and compare it with this survey.")
+        self.lidar_btn.clicked.connect(self.import_lidar)
+        self.export_btn = QPushButton("Export")
+        self.export_btn.setToolTip(
+            "Save preview pictures, full-resolution pictures and GIS files to a folder.")
+        self.export_btn.clicked.connect(self.export_maps)
+        self.open_btn = QPushButton("Folder")
+        self.open_btn.setToolTip("Open the current run folder.")
         self.open_btn.clicked.connect(self.open_run)
-        for button in (self.relief_btn, self.bare_btn, self.profile_btn, self.pit_btn, self.open_btn):
+        for button in (self.relief_btn, self.bare_btn, self.topo_btn, self.profile_btn, self.pit_btn,
+                       self.detail_btn, self.lidar_btn, self.export_btn, self.open_btn):
             button.setMinimumHeight(36)
             controls.addWidget(button)
         controls.addStretch()
@@ -160,6 +235,17 @@ class MapsTab(QWidget):
         self.relief_scale.setSuffix(" m")
         self.relief_scale.setToolTip("Distance used to remove the broad slope from the relief maps.")
         scale_row.addWidget(self.relief_scale)
+        scale_row.addSpacing(20)
+        scale_row.addWidget(QLabel("Contour interval:"))
+        self.contour_interval = QDoubleSpinBox()
+        self.contour_interval.setRange(0, 500)
+        self.contour_interval.setDecimals(2)
+        self.contour_interval.setSpecialValueText("Auto")
+        self.contour_interval.setToolTip("Height between contour lines. Auto suits the relief.")
+        scale_row.addWidget(self.contour_interval)
+        self.contour_unit = QComboBox()
+        self.contour_unit.addItems(["metres", "feet"])
+        scale_row.addWidget(self.contour_unit)
         scale_row.addStretch()
         layout.addLayout(scale_row)
 
@@ -289,8 +375,12 @@ class MapsTab(QWidget):
         self.bare_btn.setEnabled((folder / "results" / "dtm_filled.tif").exists())
         surface_ready = ((folder / "results" / "dsm_filled.tif").exists()
                          or (folder / "results" / "dtm_filled.tif").exists())
+        self.topo_btn.setEnabled(surface_ready)
         self.profile_btn.setEnabled(surface_ready)
         self.pit_btn.setEnabled(surface_ready)
+        self.detail_btn.setEnabled(surface_ready)
+        self.lidar_btn.setEnabled(surface_ready)
+        self.export_btn.setEnabled(ready)
         self.open_btn.setEnabled(folder.is_dir())
         if ready:
             extra = " Build is still running; new files appear here as they are written." if self.watching else ""
@@ -359,13 +449,23 @@ class MapsTab(QWidget):
         self.table.setSortingEnabled(True)
         self.stack.setCurrentWidget(self.table)
 
+    def busy(self):
+        """Only one map is made at a time."""
+        if self.worker and self.worker.isRunning():
+            self.status_label.setText("Another map is still being made. Try again when it finishes.")
+            return True
+        return False
+
     def make_relief(self, bare):
         folder = self.run_folder()
         if not folder.is_dir():
             QMessageBox.warning(self, "No run", "Choose a finished reconstruction run.")
             return
+        if self.busy():
+            return
         self.relief_btn.setEnabled(False)
         self.bare_btn.setEnabled(False)
+        self.topo_btn.setEnabled(False)
         kind = "bare-ground" if bare else "surface"
         self.status_label.setText(f"Making {kind} relief maps...")
         self.progress_updated.emit(10, f"Making {kind} relief maps")
@@ -387,6 +487,41 @@ class MapsTab(QWidget):
         self.status_label.setText(message.splitlines()[0])
         QMessageBox.critical(self, "Relief maps failed", message)
 
+    def make_topo(self):
+        folder = self.run_folder()
+        if not folder.is_dir():
+            QMessageBox.warning(self, "No run", "Choose a finished reconstruction run.")
+            return
+        if self.busy():
+            return
+        for button in (self.relief_btn, self.bare_btn, self.topo_btn):
+            button.setEnabled(False)
+        self.status_label.setText("Making the topographic map...")
+        self.progress_updated.emit(10, "Making the topographic map")
+        self.worker = TopoWorker(folder, self.contour_interval.value() or None,
+                                 self.contour_unit.currentText() == "feet")
+        self.worker.log_message.connect(self.log_message.emit)
+        self.worker.finished_ok.connect(self.on_topo_done)
+        self.worker.failed.connect(self.on_topo_failed)
+        self.worker.start()
+
+    def on_topo_done(self, out):
+        self.progress_updated.emit(-1, "")
+        self.reload_maps()
+        for row, (_, label, _) in enumerate(self.items):
+            if label == "Topographic map":
+                self.map_list.setCurrentRow(row)
+                break
+        self.status_label.setText(
+            f"Topographic map is ready. A PDF and contour lines for GIS are in {Path(out).parent}")
+        self.log_message.emit("Topographic map finished")
+
+    def on_topo_failed(self, message):
+        self.progress_updated.emit(-1, "")
+        self.reload_maps()
+        self.status_label.setText(message.splitlines()[0])
+        QMessageBox.critical(self, "Topographic map failed", message)
+
     def add_profiles(self):
         folder = self.run_folder()
         if not folder.is_dir():
@@ -402,6 +537,48 @@ class MapsTab(QWidget):
                     break
             self.status_label.setText("Elevation profiles are ready.")
             self.log_message.emit("Elevation profiles finished")
+
+    def add_detail(self):
+        folder = self.run_folder()
+        if not folder.is_dir():
+            QMessageBox.warning(self, "No run", "Choose a finished reconstruction run.")
+            return
+        if self.busy():
+            return
+        from gui_dialogs.detail_dialog import DetailDialog
+        dialog = DetailDialog(folder, self)
+        if not dialog.exec():
+            return
+        self.reload_maps()
+        if not dialog.rebuild:
+            self.status_label.setText("High-resolution areas are saved.")
+            self.log_message.emit("High-resolution areas saved")
+            return
+        self.detail_btn.setEnabled(False)
+        self.status_label.setText("Rebuilding the highlighted areas...")
+        self.progress_updated.emit(5, "Rebuilding highlighted areas")
+        self.worker = DetailWorker(folder, dialog.current_data())
+        self.worker.log_message.connect(self.log_message.emit)
+        self.worker.progress_updated.connect(self.progress_updated.emit)
+        self.worker.finished_ok.connect(self.on_detail_done)
+        self.worker.failed.connect(self.on_detail_failed)
+        self.worker.start()
+
+    def on_detail_done(self, _result):
+        self.progress_updated.emit(-1, "")
+        self.reload_maps()
+        for row, (_, label, _) in enumerate(self.items):
+            if label == "High-resolution areas":
+                self.map_list.setCurrentRow(row)
+                break
+        self.status_label.setText("Highlighted areas are rebuilt at higher resolution.")
+        self.log_message.emit("High-resolution rebuild finished")
+
+    def on_detail_failed(self, message):
+        self.progress_updated.emit(-1, "")
+        self.reload_maps()
+        self.status_label.setText(message.splitlines()[0])
+        QMessageBox.critical(self, "High-resolution rebuild failed", message)
 
     def add_pits(self):
         folder = self.run_folder()
@@ -419,6 +596,40 @@ class MapsTab(QWidget):
             self.status_label.setText("Pit map is ready.")
             self.log_message.emit("Pit map finished")
 
+    def import_lidar(self):
+        folder = self.run_folder()
+        if not folder.is_dir():
+            QMessageBox.warning(self, "No run", "Choose a finished reconstruction run.")
+            return
+        if self.busy():
+            return
+        from gui_dialogs.lidar_dialog import LidarDialog
+        dialog = LidarDialog(folder, self)
+        if dialog.exec() and dialog.result:
+            self.reload_maps()
+            for row, (_, label, _) in enumerate(self.items):
+                if label == "DTM minus reference terrain":
+                    self.map_list.setCurrentRow(row)
+                    break
+            self.status_label.setText("Lidar imported. The comparison map is updated.")
+            self.log_message.emit("Lidar imported")
+
+    def export_maps(self):
+        folder = self.run_folder()
+        if not folder.is_dir():
+            QMessageBox.warning(self, "No run", "Choose a finished reconstruction run.")
+            return
+        from gui_dialogs.export_dialog import ExportDialog
+        current = None
+        row = self.map_list.currentRow()
+        if 0 <= row < len(self.items) and self.items[row][0] == "map":
+            current = self.items[row][1]
+        dialog = ExportDialog(folder, self, current_label=current)
+        if dialog.exec() and dialog.written:
+            self.status_label.setText(
+                f"Exported {len(dialog.written)} files to {dialog.dest_edit.text().strip()}")
+            self.log_message.emit(f"Exported maps to {dialog.dest_edit.text().strip()}")
+
     def open_run(self):
         folder = self.run_folder()
         if folder.is_dir():
@@ -427,4 +638,6 @@ class MapsTab(QWidget):
     def shutdown(self):
         self.stop_watch()
         if self.worker and self.worker.isRunning():
+            if hasattr(self.worker, "stop"):
+                self.worker.stop()
             self.worker.wait(60000)

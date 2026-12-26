@@ -4,7 +4,7 @@
 from pathlib import Path
 
 from PySide6.QtCore import QSettings
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
                                QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
@@ -35,12 +35,16 @@ class SettingsDialog(QDialog):
 
         defaults = QGroupBox("Build defaults")
         form = QFormLayout(defaults)
+        self.quality_combo = QComboBox()
+        for key, info in runner.QUALITY_INFO.items():
+            self.quality_combo.addItem(info["label"], key)
         self.dem_spin = QSpinBox()
         self.dem_spin.setRange(2, 200)
         self.dem_spin.setSuffix(" cm")
         self.ortho_spin = QSpinBox()
         self.ortho_spin.setRange(2, 200)
         self.ortho_spin.setSuffix(" cm")
+        form.addRow("Point cloud:", self.quality_combo)
         form.addRow("DEM resolution:", self.dem_spin)
         form.addRow("Orthomosaic resolution:", self.ortho_spin)
         layout.addWidget(defaults)
@@ -83,6 +87,9 @@ class SettingsDialog(QDialog):
         self.confirm_close_check.setChecked(
             self.settings.value("general/confirm_close", False, type=bool))
         self.max_log_spin.setValue(self.settings.value("general/max_log_entries", 1000, type=int))
+        quality = str(self.settings.value("defaults/quality", runner.DEFAULT_OPTIONS["quality"]))
+        index = self.quality_combo.findData(quality)
+        self.quality_combo.setCurrentIndex(index if index >= 0 else self.quality_combo.findData("high"))
         self.dem_spin.setValue(self.settings.value("defaults/dem_cm", runner.DEFAULT_OPTIONS["dem_cm"], type=int))
         self.ortho_spin.setValue(
             self.settings.value("defaults/ortho_cm", runner.DEFAULT_OPTIONS["ortho_cm"], type=int))
@@ -95,6 +102,7 @@ class SettingsDialog(QDialog):
         self.settings.setValue("general/auto_load", self.auto_load_check.isChecked())
         self.settings.setValue("general/confirm_close", self.confirm_close_check.isChecked())
         self.settings.setValue("general/max_log_entries", self.max_log_spin.value())
+        self.settings.setValue("defaults/quality", self.quality_combo.currentData())
         self.settings.setValue("defaults/dem_cm", self.dem_spin.value())
         self.settings.setValue("defaults/ortho_cm", self.ortho_spin.value())
         self.settings.setValue("paths/default_project_dir", self.project_dir_edit.text().strip())

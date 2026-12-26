@@ -94,12 +94,17 @@ DroneDEM/
 ├── dng_metadata_extractor.py    # Core metadata extraction module
 ├── flight_path_plotter.py       # Flight analysis and visualization
 ├── reconstruction_runner.py     # Photo selection, runs, checks and maps
+├── detail_rebuild.py            # Higher-resolution rebuild of highlighted areas
+├── detail_subset.py             # Photo subset for a highlighted rebuild
+├── map_export.py                # Export maps as pictures and GIS files
+├── import_lidar.py              # Import USGS lidar for comparison
 ├── colmap_worker.py             # Camera positions (COLMAP)
 ├── surface_products.py          # DSM, DTM and orthomosaic
 ├── topo_transects.py            # DEM figure with profiles uphill from the shoreline
 ├── channel_relief.py            # Full-resolution colour images for finding old channels
 ├── tailings_volume.py           # Volume of the shoreline gravel tailings
 ├── pit_map.py                   # Lat/long map and PDF of the pits in the north field
+├── topo_map.py                  # Topographic contour map from any DEM
 ├── gold_targets.py              # Gold assays, terrain and the drilling plan
 ├── _OldFiles/                   # Retired stitchers and tabs
 ├── requirements.txt             # Python dependencies
@@ -146,13 +151,37 @@ python reconstruction_runner.py prepare pilot
 python reconstruction_runner.py run pilot
 python reconstruction_runner.py check pilot
 python reconstruction_runner.py products pilot
+python reconstruction_runner.py detail full --quality ultra
+python reconstruction_runner.py export full --out ~/Desktop/full_maps
+python reconstruction_runner.py lidar full --file ~/Downloads/usgs_dem.tif
+python reconstruction_runner.py lidar full --download
 ```
 
 #### 4. Maps
 - Open the **Maps** tab
 - Review hillshade, orthomosaic, coverage and reference-terrain comparison
 - Place elevation profiles and pits on the finished map
-- Click **Make surface relief maps** or **Make bare-ground relief maps** to remove the broad slope
+- Click **High-res**, draw boxes on the map, and rebuild those patches
+  at a finer point-cloud quality
+- Click **Relief** or **Bare relief** to remove the broad slope
+- Click **Topo** for a contour map of the bare ground. Leave the contour interval on Auto or
+  set it, in metres or feet
+- Click **Lidar** to bring in a USGS DEM GeoTIFF, a folder of tiles, or a fresh 3DEP download.
+  This updates the comparison maps. It does not rebuild the drone DEM.
+- Click **Export** to save preview pictures, full-resolution pictures and GIS files to a folder
+  you choose. File > Export Maps does the same thing
+- Hover a Maps button to see what it does
+
+The topo map also works from a terminal, on a run folder or any DEM GeoTIFF with heights in metres:
+
+```bash
+python topo_map.py ~/DroneDEM_runs/full --interval 0.5
+python topo_map.py some_dem.tif --feet --plain
+python reconstruction_runner.py export full --out ~/Desktop/full_maps
+python map_export.py ~/DroneDEM_runs/full --out ~/Desktop/full_maps --kind gis --map orthomosaic
+python import_lidar.py ~/DroneDEM_runs/full --file ~/Downloads/usgs_dem.tif
+python import_lidar.py ~/DroneDEM_runs/full --download
+```
 
 ### Output Files
 
@@ -169,6 +198,8 @@ Reconstruction runs are kept in `~/DroneDEM_runs/<name>/`:
   the filled DSM is an estimate. The unfilled files hold measured surface only, apart from
   very small holes.
 - **products/**: hillshade, coverage, orthomosaic and DTM-minus-reference-terrain maps
+- **products/topo_map.pdf**, **topo_map.png**, **contours.geojson**: the contour map and its lines for
+  QGIS. Dashed contours cross gaps that were filled by estimate.
 - **check.json**, **log.txt**: check results and the full log
 
 ### Accuracy
@@ -188,10 +219,19 @@ Reconstruction runs are kept in `~/DroneDEM_runs/<name>/`:
 
 DroneDEM reads the camera make, model and focal length from the photos. A calibrated lens is stored for the DJI Mini 4 Pro. Other cameras can be saved from the Build tab, or COLMAP can estimate the lens from the photos.
 
+On the Build tab, **Help** beside the camera settings explains each field. The same notes are in **Help > Camera settings**. **Help > User Guide**, or F1, covers the full workflow.
+
+- **Camera**: saved lens, or estimate the lens from the photos
+- **Sensor width** and **focal length**: set the starting focal length in pixels
+- **k1** and **k2**: radial distortion
+- **p1** and **p2**: tangential distortion
+- **Keep these camera values fixed while solving**: leave this on for the Mini 4 Pro. A free lens can dome the ground
+
 ### Processing Parameters
 
 All processing stages offer configurable parameters:
-- **Build**: Photo selection, point cloud quality, DEM and orthomosaic resolution
+- **Build**: Photo selection, point cloud kind (low, medium, high, ultra), DEM and orthomosaic resolution
+- **Maps**: Highlight areas for a higher-resolution rebuild
 
 ## Troubleshooting
 

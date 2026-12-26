@@ -9,7 +9,8 @@ from datetime import datetime
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel, 
                                QPushButton, QLineEdit, QTextEdit, QGroupBox,
                                QFileDialog, QMessageBox, QGridLayout, QFrame,
-                               QListWidget, QListWidgetItem, QSplitter, QDialog)
+                               QListWidget, QListWidgetItem, QSplitter, QDialog,
+                               QSizePolicy)
 from PySide6.QtCore import Signal, Qt
 from PySide6.QtGui import QFont, QPixmap, QIcon
 
@@ -30,35 +31,34 @@ class ProjectManagerTab(QWidget):
     def init_ui(self):
         """Initialize the user interface"""
         layout = QVBoxLayout(self)
-        
-        # Header
-        header_label = QLabel("Project Management")
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(10)
+
+        header_label = QLabel("Project")
         header_label.setFont(QFont("Arial", 16, QFont.Bold))
+        header_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         layout.addWidget(header_label)
 
         self.checklist_label = QLabel(
-            "No project is loaded. Work through the tabs in this order:\n"
-            "1. Project — create or open a project and choose the photo folder\n"
-            "2. Photos — extract GPS and camera metadata\n"
-            "3. Flight — check coverage\n"
-            "4. Build — make the DEM and orthomosaic\n"
-            "5. Maps — review the results")
+            "No project is loaded. Work through the tabs in this order: "
+            "Project, Photos, Flight, Build, Maps.")
         self.checklist_label.setWordWrap(True)
+        self.checklist_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         layout.addWidget(self.checklist_label)
-        
-        # Create splitter for project info and recent projects
+
+        self.workflow_label = QLabel()
+        self.workflow_label.setWordWrap(True)
+        self.workflow_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        self.workflow_label.setVisible(False)
+        layout.addWidget(self.workflow_label)
+
         splitter = QSplitter(Qt.Horizontal)
-        layout.addWidget(splitter)
-        
-        # Left panel - Current project
-        left_panel = self.create_current_project_panel()
-        splitter.addWidget(left_panel)
-        
-        # Right panel - Recent projects and actions
-        right_panel = self.create_actions_panel()
-        splitter.addWidget(right_panel)
-        
-        splitter.setSizes([500, 250])  # Better proportions
+        splitter.addWidget(self.create_current_project_panel())
+        splitter.addWidget(self.create_actions_panel())
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 1)
+        splitter.setSizes([640, 260])
+        layout.addWidget(splitter, 1)
     
     def create_current_project_panel(self):
         """Create the current project information panel"""
@@ -80,14 +80,12 @@ class ProjectManagerTab(QWidget):
         info_layout.addWidget(QLabel("Path:"), 1, 0)
         self.project_path_label = QLabel("-")
         self.project_path_label.setWordWrap(True)
-        self.project_path_label.setMaximumWidth(400)
         info_layout.addWidget(self.project_path_label, 1, 1)
         
         # Image directory
         info_layout.addWidget(QLabel("Images:"), 2, 0)
         self.image_dir_label = QLabel("-")
         self.image_dir_label.setWordWrap(True)
-        self.image_dir_label.setMaximumWidth(400)
         info_layout.addWidget(self.image_dir_label, 2, 1)
         
         # Created date
@@ -100,16 +98,19 @@ class ProjectManagerTab(QWidget):
         self.status_label = QLabel("No project")
         info_layout.addWidget(self.status_label, 4, 1)
         
+        info_layout.addWidget(QLabel("Run:"), 5, 0)
+        self.run_folder_label = QLabel("-")
+        self.run_folder_label.setWordWrap(True)
+        info_layout.addWidget(self.run_folder_label, 5, 1)
+
         layout.addWidget(self.project_info_widget)
-        
-        # Project description
+
         layout.addWidget(QLabel("Description:"))
         self.description_text = QTextEdit()
-        self.description_text.setMaximumHeight(80)
-        self.description_text.setMinimumHeight(60)
+        self.description_text.setMinimumHeight(80)
         self.description_text.setPlaceholderText("Enter project description...")
         self.description_text.textChanged.connect(self.on_description_changed)
-        layout.addWidget(self.description_text)
+        layout.addWidget(self.description_text, 1)
         
         # Project actions
         actions_layout = QHBoxLayout()
@@ -167,11 +168,10 @@ class ProjectManagerTab(QWidget):
         self.recent_projects_list.itemDoubleClicked.connect(self.open_recent_project)
         recent_layout.addWidget(self.recent_projects_list)
         
-        layout.addWidget(recent_group)
-        
-        # Load recent projects
+        layout.addWidget(recent_group, 1)
+
         self.load_recent_projects()
-        
+
         return widget
     
     def new_project(self):
@@ -263,6 +263,7 @@ class ProjectManagerTab(QWidget):
             
             # Update UI
             self.checklist_label.setVisible(False)
+            self.workflow_label.setVisible(True)
             self.update_project_display()
             
             # Enable project-specific buttons
@@ -296,12 +297,21 @@ class ProjectManagerTab(QWidget):
         self.created_date_label.setText(
             datetime.fromisoformat(self.project_config['created_date']).strftime('%Y-%m-%d %H:%M')
         )
-        
-        # Update status based on processing progress
+        self.run_folder_label.setText(self.project_config.get("run_folder") or "-")
+
         status = self.project_config.get('processing_status', {})
-        completed_steps = sum(status.values())
-        total_steps = len(status)
-        self.status_label.setText(f"Processing: {completed_steps}/{total_steps} steps completed")
+        steps = (
+            ("Photos", status.get("metadata_extracted")),
+            ("Flight", status.get("flight_analyzed")),
+            ("Build", status.get("reconstructed")),
+        )
+        done = sum(1 for _, finished in steps if finished)
+        self.status_label.setText(f"{done} of {len(steps)} processing steps finished")
+        marks = ["Project: loaded"]
+        for name, finished in steps:
+            marks.append(f"{name}: {'done' if finished else 'not yet'}")
+        marks.append("Maps: ready after the build")
+        self.workflow_label.setText("    ".join(marks))
         
         # Update description
         self.description_text.blockSignals(True)
@@ -340,8 +350,11 @@ class ProjectManagerTab(QWidget):
             self.image_dir_label.setText("-")
             self.created_date_label.setText("-")
             self.status_label.setText("No project")
+            self.run_folder_label.setText("-")
             self.description_text.clear()
             self.checklist_label.setVisible(True)
+            self.workflow_label.setVisible(False)
+            self.workflow_label.clear()
             
             # Disable buttons
             self.save_project_btn.setEnabled(False)

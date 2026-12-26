@@ -7,6 +7,8 @@ Typical use:
     python reconstruction_runner.py run pilot
     python reconstruction_runner.py check pilot
     python reconstruction_runner.py products pilot
+    python reconstruction_runner.py export full --out ~/Desktop/full_maps
+    python reconstruction_runner.py lidar full --file usgs_dem.tif
 
 Presets: pilot (94-photo test block), flight_offset (flights 1 and 4), full.
 """
@@ -82,6 +84,44 @@ OPENMVS_BIN = find_openmvs_bin()
 DEFAULT_OPTIONS = {"quality": "high", "dem_cm": 10, "ortho_cm": 5}
 # How many times OpenMVS halves the photos before matching them densely
 QUALITY_LEVELS = {"low": 3, "medium": 2, "high": 1, "ultra": 0}
+# Suggested map cells follow the matching scale of each point-cloud kind.
+QUALITY_INFO = {
+    "low": {
+        "label": "Low: photos reduced 8×",
+        "detail": "Fast overview cloud. OpenMVS scales the photos down three times before matching.",
+        "dem_cm": 40,
+        "ortho_cm": 20,
+    },
+    "medium": {
+        "label": "Medium: photos reduced 4×",
+        "detail": "OpenMVS scales the photos down twice before matching.",
+        "dem_cm": 20,
+        "ortho_cm": 10,
+    },
+    "high": {
+        "label": "High: photos reduced 2×",
+        "detail": "Default cloud. OpenMVS matches the photos at half resolution.",
+        "dem_cm": 10,
+        "ortho_cm": 5,
+    },
+    "ultra": {
+        "label": "Ultra: full photo resolution",
+        "detail": "Finest cloud. OpenMVS matches the photographs at full resolution.",
+        "dem_cm": 3,
+        "ortho_cm": 3,
+    },
+}
+
+
+def quality_label(quality: str) -> str:
+    """Human-readable name for a point-cloud kind."""
+    return QUALITY_INFO.get(quality, {}).get("label", quality)
+
+
+def suggested_resolution(quality: str) -> dict:
+    """DEM and orthomosaic cell sizes that suit a point-cloud kind."""
+    info = QUALITY_INFO.get(quality, QUALITY_INFO[DEFAULT_OPTIONS["quality"]])
+    return {"dem_cm": info["dem_cm"], "ortho_cm": info["ortho_cm"]}
 
 # Lens of the DJI FC8482 (Mini 4 Pro) at 4032 x 2268: fx, fy, cx, cy, k1, k2, p1, p2.
 # Focal length follows from the published 82.1 degree field of view and puts the ground at
@@ -135,10 +175,12 @@ PRODUCT_MAPS = (
     ("Bare-ground picture", "products/dtm_filled_picture.png"),
     ("Orthomosaic", "products/orthomosaic.png"),
     ("Coverage", "products/coverage.png"),
+    ("Lidar hillshade", "products/lidar_hillshade.png"),
     ("DTM minus reference terrain", "products/dtm_minus_terrain.png"),
     ("Photo placement", "products/photo_placement.png"),
     ("Relief overview", "products/fullres/channel_relief_overview.png"),
     ("Bare-ground relief", "products/bare_ground/channel_relief_overview.png"),
+    ("Topographic map", "products/topo_map.png"),
     ("Elevation profiles", "products/topo_transects.png"),
     ("Pit map", "products/dem_pits_latlong.png"),
     ("Pit close-up", "products/dem_pits_closeup.png"),
@@ -166,6 +208,15 @@ def product_maps(project: Path) -> list:
         path = project / relative
         if path.exists():
             found.append((label, path))
+    overview = project / "products" / "detail_regions.png"
+    if overview.exists():
+        found.append(("High-resolution areas", overview))
+    for path in sorted((project / "products").glob("detail_*_hillshade.png")):
+        name = path.name[len("detail_"):-len("_hillshade.png")]
+        found.append((f"{name} high-resolution surface", path))
+    for path in sorted((project / "products").glob("detail_*_orthomosaic.png")):
+        name = path.name[len("detail_"):-len("_orthomosaic.png")]
+        found.append((f"{name} high-resolution orthomosaic", path))
     if not any(label == "Surface hillshade" for label, _ in found):
         fallback = project / "products" / "dsm_hillshade.png"
         if fallback.exists():
@@ -915,7 +966,10 @@ def make_products(project: Path) -> list:
     for name in ("dsm_filled", "dtm_filled"):
         if outputs[name].exists():
             written.append(_shaded_picture(outputs[name], folder / f"{name}_picture.png", plt))
-    if outputs["dtm"].exists() and terrain_reference(project):
+    lidar = terrain_reference(project) if outputs["dtm"].exists() else None
+    if lidar is not None:
+        written.append(_shaded_picture(lidar, folder / "lidar_hillshade.png", plt))
+    if outputs["dtm"].exists() and lidar is not None:
         data, _, bounds, _, _ = _read_raster(outputs["dtm"], 1500)
         rows, cols = np.indices(data.shape)
         x = bounds.left + (cols + 0.5) * (bounds.right - bounds.left) / data.shape[1]
@@ -1026,14 +1080,22 @@ def _cells_in_quad(quad: np.ndarray, cell: float) -> Iterable[tuple]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["status", "prepare", "run", "check", "products"])
+    parser.add_argument("action", choices=["status", "prepare", "run", "check", "products", "detail", "export", "lidar"])
     parser.add_argument("preset", nargs="?", choices=sorted(PRESETS), default="pilot")
     parser.add_argument("--name", help="project folder name (default: the preset name)")
     parser.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
     parser.add_argument("--metadata", type=Path, default=DEFAULT_METADATA)
-    parser.add_argument("--quality", choices=list(QUALITY_LEVELS))
+    parser.add_argument("--quality", choices=list(QUALITY_LEVELS),
+                        help="point-cloud kind: low, medium, high or ultra")
     parser.add_argument("--dem-cm", type=int, help="DSM cell size in cm")
     parser.add_argument("--ortho-cm", type=int, help="orthomosaic pixel size in cm")
+    parser.add_argument("--out", type=Path, help="folder for exported maps")
+    parser.add_argument("--kind", action="append", choices=["preview", "picture", "gis"],
+                        help="export preview pictures, full-resolution pictures or GIS files")
+    parser.add_argument("--map", action="append", dest="maps",
+                        help="map key to export, such as orthomosaic or surface_hillshade")
+    parser.add_argument("--file", type=Path, help="lidar DEM GeoTIFF, or a folder of tiles")
+    parser.add_argument("--download", action="store_true", help="download USGS 3DEP for this survey")
     args = parser.parse_args()
     project = args.runs_dir / (args.name or args.preset)
 
@@ -1052,12 +1114,33 @@ def main() -> int:
             log(f"Ready: {project}")
         elif args.action == "run":
             given = {"quality": args.quality, "dem_cm": args.dem_cm, "ortho_cm": args.ortho_cm}
+            if args.quality and args.dem_cm is None and args.ortho_cm is None:
+                given.update(suggested_resolution(args.quality))
             print(json.dumps(run_reconstruction(
+                project, {k: v for k, v in given.items() if v is not None}, log=log), indent=1))
+        elif args.action == "detail":
+            from detail_rebuild import rebuild_detail
+            given = {"quality": args.quality or "ultra", "dem_cm": args.dem_cm,
+                     "ortho_cm": args.ortho_cm}
+            print(json.dumps(rebuild_detail(
                 project, {k: v for k, v in given.items() if v is not None}, log=log), indent=1))
         elif args.action == "check":
             result = check_results(project)
             print(json.dumps(result, indent=1))
             return 0 if result["passes_numeric_checks"] else 2
+        elif args.action == "export":
+            from map_export import export_maps
+            if args.out is None:
+                raise ReconstructionError("Choose a folder with --out.")
+            for path in export_maps(project, args.out, keys=args.maps, kinds=args.kind, log=log):
+                print(path)
+        elif args.action == "lidar":
+            from import_lidar import LidarError, import_lidar
+            try:
+                result = import_lidar(project, source=args.file, download=args.download, log=log)
+            except LidarError as error:
+                raise ReconstructionError(str(error)) from error
+            print(json.dumps(result["lidar"], indent=1))
         else:
             for path in make_products(project):
                 print(path)

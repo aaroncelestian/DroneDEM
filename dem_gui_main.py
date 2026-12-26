@@ -184,6 +184,13 @@ class DroneDEMMainWindow(QMainWindow):
         file_menu.addAction(open_project_action)
         
         file_menu.addSeparator()
+
+        export_maps_action = QAction("Export Maps...", self)
+        export_maps_action.setShortcut("Ctrl+E")
+        export_maps_action.triggered.connect(self.export_maps)
+        file_menu.addAction(export_maps_action)
+
+        file_menu.addSeparator()
         
         exit_action = QAction("Exit", self)
         exit_action.setShortcut("Ctrl+Q")
@@ -203,6 +210,17 @@ class DroneDEMMainWindow(QMainWindow):
         
         # Help menu
         help_menu = menubar.addMenu("Help")
+
+        guide_action = QAction("User Guide", self)
+        guide_action.setShortcut("F1")
+        guide_action.triggered.connect(self.show_user_guide)
+        help_menu.addAction(guide_action)
+
+        camera_help_action = QAction("Camera Settings", self)
+        camera_help_action.triggered.connect(self.show_camera_help)
+        help_menu.addAction(camera_help_action)
+
+        help_menu.addSeparator()
         
         about_action = QAction("About", self)
         about_action.triggered.connect(self.show_about)
@@ -299,6 +317,11 @@ class DroneDEMMainWindow(QMainWindow):
         self.processing_log.clear()
         self.add_log_message("Log cleared")
     
+    def export_maps(self):
+        """Open the Maps tab export dialog for the current run."""
+        self.tab_widget.setCurrentWidget(self.maps_tab)
+        self.maps_tab.export_maps()
+
     def show_settings(self):
         """Show application settings dialog"""
         from gui_dialogs.settings_dialog import SettingsDialog
@@ -306,6 +329,14 @@ class DroneDEMMainWindow(QMainWindow):
         if dialog.exec():
             self.apply_app_settings()
     
+    def show_user_guide(self):
+        from gui_dialogs.help_dialog import show_user_guide
+        show_user_guide(self)
+
+    def show_camera_help(self):
+        from gui_dialogs.help_dialog import show_camera_help
+        show_camera_help(self)
+
     def show_about(self):
         """Show about dialog"""
         from PySide6.QtWidgets import QMessageBox

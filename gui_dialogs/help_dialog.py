@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Help windows for the DroneDEM camera settings and the main workflow."""
+
+from __future__ import annotations
+
+from PySide6.QtWidgets import QDialog, QDialogButtonBox, QTextBrowser, QVBoxLayout
+
+CAMERA_HELP = """
+<h2>Camera settings</h2>
+<p>These values tell the solver how the lens bends light. A wrong lens can
+leave a dome or bowl in the ground, even when the photos still match well.</p>
+
+<h3>Camera</h3>
+<p>Choose a saved lens. <b>DJI Mini 4 Pro</b> uses the calibrated lens stored
+for 4032 × 2268 photos. <b>Estimate from photos</b> lets COLMAP solve the lens
+from the survey. <b>Custom</b> uses the numbers in this box. Saved cameras also
+appear in this list.</p>
+
+<h3>Sensor width (mm)</h3>
+<p>Physical width of the camera sensor. With focal length, this sets the
+starting focal length in pixels: focal length ÷ sensor width × image width.</p>
+
+<h3>Focal length (mm)</h3>
+<p>Lens focal length written by the camera, or measured for this drone.
+A longer focal length means a narrower field of view.</p>
+
+<h3>k1 and k2</h3>
+<p>Radial distortion. These describe how much the image bows out or pinches in
+away from the centre. k1 is the main barrel or pincushion term. k2 is the
+finer correction toward the corners. For the Mini 4 Pro, the stored values
+were chosen so the pilot block sits on the USGS height without a dome.</p>
+
+<h3>p1 and p2</h3>
+<p>Tangential distortion. These describe a small shift from a lens that is not
+perfectly centred on the sensor. Leave them at 0 unless a calibration measured
+them.</p>
+
+<h3>Keep these camera values fixed while solving</h3>
+<p>On, the solver keeps this lens unchanged. Off, it may adjust focal length
+and distortion. On nearly flat ground, a free lens can lower the pixel error
+and still bend the surface. Keep the Mini 4 Pro values fixed unless you are
+testing a new calibration.</p>
+
+<h3>Save camera</h3>
+<p>Stores the current numbers under a new name so they can be reused.</p>
+
+<p>For the Mini 4 Pro at 4032 × 2268, leaving the preset unchanged uses the
+stored pixel calibration, not only the millimetre values.</p>
+"""
+
+USER_GUIDE = """
+<h2>DroneDEM user guide</h2>
+<p>Work through the tabs from left to right.</p>
+
+<h3>1 Project</h3>
+<p>Create or open a project and choose the photo folder.</p>
+
+<h3>2 Photos</h3>
+<p>Extract GPS, camera and flight metadata from the photos.</p>
+
+<h3>3 Flight</h3>
+<p>Check coverage and gaps in the flight path.</p>
+
+<h3>4 Build</h3>
+<p>Make a test block first if you want a short check, then build the full
+survey. Point-cloud quality sets how much the photos are scaled before
+matching. Ultra uses the full photographs. The Camera box sets the lens;
+open <b>Help &gt; Camera settings</b> for each field.</p>
+
+<h3>5 Maps</h3>
+<p>Review hillshade, orthomosaic and comparison maps. Short buttons have
+hover tips. <b>Lidar</b> imports a USGS DEM for comparison. <b>High-res</b>
+rebuilds highlighted areas at a finer point-cloud quality. <b>Export</b>
+saves pictures and GIS files.</p>
+
+<h3>Accuracy</h3>
+<p>Horizontal position follows the drone GPS and can be off by a metre or more.
+Elevations are tied to reference terrain. This is useful for landforms and
+relative change. It is not a substitute for ground control if you need
+survey-grade heights.</p>
+"""
+
+
+class HelpDialog(QDialog):
+    """Scrollable help text."""
+
+    def __init__(self, title, html, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.resize(640, 560)
+        layout = QVBoxLayout(self)
+        view = QTextBrowser()
+        view.setOpenExternalLinks(True)
+        view.setHtml(html)
+        layout.addWidget(view)
+        buttons = QDialogButtonBox(QDialogButtonBox.Close)
+        buttons.rejected.connect(self.reject)
+        buttons.accepted.connect(self.accept)
+        close = buttons.button(QDialogButtonBox.Close)
+        if close:
+            close.clicked.connect(self.accept)
+        layout.addWidget(buttons)
+
+
+def show_camera_help(parent=None):
+    HelpDialog("Camera settings", CAMERA_HELP, parent).exec()
+
+
+def show_user_guide(parent=None):
+    HelpDialog("DroneDEM user guide", USER_GUIDE, parent).exec()

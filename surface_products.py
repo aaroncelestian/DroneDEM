@@ -202,13 +202,17 @@ def _nearest_fill(data):
 
 
 def make_dems(ply, cameras, offset, crs, ground_z, dsm_path, dtm_path, resolution=0.10,
-              margin=50.0, log=print):
+              margin=50.0, log=print, dtm_cell=0.5, bounds=None):
     """Write the DSM and DTM GeoTIFFs."""
     points = read_points(ply)
     centers = np.array([c["center"] for c in cameras.values()])
     # Snap the grid to whole metres so products from different runs line up
-    low = np.floor(centers[:, :2].min(axis=0) - margin)
-    high = np.ceil(centers[:, :2].max(axis=0) + margin)
+    if bounds is None:
+        low = np.floor(centers[:, :2].min(axis=0) - margin)
+        high = np.ceil(centers[:, :2].max(axis=0) + margin)
+    else:
+        low = np.floor(np.asarray(bounds[:2], dtype="float64"))
+        high = np.ceil(np.asarray(bounds[2:], dtype="float64"))
     ceiling = float(np.median(centers[:, 2])) - 5.0
     log(f"Gridding {len(points):,} points at {resolution * 100:.0f} cm")
     upper, lower, _ = grid_points(points, (low[0], low[1], high[0], high[1]),
@@ -219,7 +223,7 @@ def make_dems(ply, cameras, offset, crs, ground_z, dsm_path, dtm_path, resolutio
     west, north = low[0] + offset[0], high[1] + offset[1]
     write_dem(dsm_path, dsm + offset[2], west, north, resolution, crs)
     log("Filtering vegetation and structures for the DTM")
-    terrain, size = ground_filter(remove_spikes(lower), resolution)
+    terrain, size = ground_filter(remove_spikes(lower), resolution, cell=dtm_cell)
     write_dem(dtm_path, terrain + offset[2], west, north, size, crs)
 
 

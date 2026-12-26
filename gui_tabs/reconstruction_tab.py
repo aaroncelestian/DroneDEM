@@ -153,8 +153,14 @@ class ReconstructionTab(QWidget):
         for text, key in self.AREAS:
             self.area_combo.addItem(text, key)
         self.quality_combo = QComboBox()
-        self.quality_combo.addItems(list(runner.QUALITY_LEVELS))
-        self.quality_combo.setCurrentText(runner.DEFAULT_OPTIONS["quality"])
+        for key, info in runner.QUALITY_INFO.items():
+            self.quality_combo.addItem(info["label"], key)
+        self.quality_combo.setCurrentIndex(
+            self.quality_combo.findData(runner.DEFAULT_OPTIONS["quality"]))
+        self.quality_combo.currentIndexChanged.connect(self.apply_quality)
+        self.quality_combo.setToolTip(
+            "Low, medium and high scale the photos down before matching. "
+            "Ultra uses the full photographs.")
         self.dem_spin = self._spin(2, 200, runner.DEFAULT_OPTIONS["dem_cm"])
         self.ortho_spin = self._spin(2, 200, runner.DEFAULT_OPTIONS["ortho_cm"])
         self.min_height_spin = self._spin(0, 400, 5)
@@ -179,19 +185,31 @@ class ReconstructionTab(QWidget):
         grid = QGridLayout(camera)
         self.camera_combo = QComboBox()
         self.camera_combo.currentTextChanged.connect(self.apply_camera_preset)
+        self.camera_combo.setToolTip(
+            "Saved lens. Mini 4 Pro uses the calibrated lens. Estimate from photos lets COLMAP solve it.")
         self.sensor_spin = self._dspin(1.0, 70.0, 9.7, 2)
+        self.sensor_spin.setToolTip("Physical sensor width in millimetres.")
         self.focal_spin = self._dspin(0.1, 400.0, 6.72, 2)
+        self.focal_spin.setToolTip("Lens focal length in millimetres.")
         self.detected_camera = None
         self.k1_spin = self._dspin(-2.0, 2.0, 0.0, 4)
+        self.k1_spin.setToolTip("Main radial distortion. Positive values are usually barrel distortion.")
         self.k2_spin = self._dspin(-2.0, 2.0, 0.0, 4)
+        self.k2_spin.setToolTip("Finer radial distortion toward the image corners.")
         self.p1_spin = self._dspin(-1.0, 1.0, 0.0, 4)
+        self.p1_spin.setToolTip("Tangential distortion from a lens that is not perfectly centred.")
         self.p2_spin = self._dspin(-1.0, 1.0, 0.0, 4)
+        self.p2_spin.setToolTip("The other tangential distortion term. Leave at 0 unless calibrated.")
         self.hold_camera = QCheckBox("Keep these camera values fixed while solving")
         self.hold_camera.setChecked(True)
         self.hold_camera.setToolTip(
             "On flat ground, letting the solver change focal length or distortion can dome the surface.")
         save_camera = QPushButton("Save camera...")
+        save_camera.setToolTip("Store these camera numbers under a new name.")
         save_camera.clicked.connect(self.save_camera)
+        camera_help = QPushButton("Help")
+        camera_help.setToolTip("Explain the camera settings.")
+        camera_help.clicked.connect(self.show_camera_help)
         fields = [("Camera:", self.camera_combo),
                   ("Sensor width (mm):", self.sensor_spin),
                   ("Focal length (mm):", self.focal_spin),
@@ -200,7 +218,8 @@ class ReconstructionTab(QWidget):
         for index, (label, widget) in enumerate(fields):
             grid.addWidget(QLabel(label), index // 2, (index % 2) * 2)
             grid.addWidget(widget, index // 2, (index % 2) * 2 + 1)
-        grid.addWidget(self.hold_camera, 4, 0, 1, 3)
+        grid.addWidget(self.hold_camera, 4, 0, 1, 2)
+        grid.addWidget(camera_help, 4, 2)
         grid.addWidget(save_camera, 4, 3)
         layout.addWidget(camera)
         self.reload_cameras()
@@ -312,6 +331,10 @@ class ReconstructionTab(QWidget):
             camera.update({k: preset[k] for k in ("lens", "image_width", "image_height") if k in preset})
         return camera
 
+    def show_camera_help(self):
+        from gui_dialogs.help_dialog import show_camera_help
+        show_camera_help(self)
+
     def save_camera(self):
         name, ok = QInputDialog.getText(self, "Save camera", "Camera name:")
         if not ok:
@@ -342,6 +365,15 @@ class ReconstructionTab(QWidget):
     def on_metadata_available(self, csv_path):
         self.metadata_edit.setText(csv_path)
         self.detect_camera()
+
+    def apply_quality(self, *_):
+        quality = self.quality_combo.currentData()
+        if not quality:
+            return
+        suggested = runner.suggested_resolution(quality)
+        self.dem_spin.setValue(suggested["dem_cm"])
+        self.ortho_spin.setValue(suggested["ortho_cm"])
+        self.quality_combo.setToolTip(runner.QUALITY_INFO[quality]["detail"])
 
     def update_test_size(self, *_):
         self.test_size_spin.setEnabled(self.area_combo.currentData() == "test")
@@ -390,6 +422,12 @@ class ReconstructionTab(QWidget):
         runs = settings.value("paths/runs_dir", "")
         if runs:
             self.runs_edit.setText(str(runs))
+        quality = settings.value("defaults/quality", runner.DEFAULT_OPTIONS["quality"])
+        index = self.quality_combo.findData(str(quality))
+        if index >= 0:
+            self.quality_combo.blockSignals(True)
+            self.quality_combo.setCurrentIndex(index)
+            self.quality_combo.blockSignals(False)
         dem = settings.value("defaults/dem_cm", None)
         ortho = settings.value("defaults/ortho_cm", None)
         if dem not in (None, ""):
@@ -431,7 +469,7 @@ class ReconstructionTab(QWidget):
         except runner.ReconstructionError as error:
             QMessageBox.warning(self, "Input Error", str(error))
             return
-        options = {"quality": self.quality_combo.currentText(),
+        options = {"quality": self.quality_combo.currentData(),
                    "dem_cm": self.dem_spin.value(), "ortho_cm": self.ortho_spin.value()}
 
         self.worker = ReconstructionWorker(
@@ -462,6 +500,7 @@ class ReconstructionTab(QWidget):
         self.start_btn.setEnabled(not running)
         self.stop_btn.setEnabled(running)
         self.area_combo.setEnabled(not running)
+        self.quality_combo.setEnabled(not running)
         self.runs_edit.setEnabled(not running)
         self.name_edit.setEnabled(not running)
         self.progress_bar.setVisible(running)

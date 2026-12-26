@@ -34,6 +34,7 @@ PAYLOAD_NAMES = (
     "matplotlib_config.py",
     "topo_transects.py",
     "pit_map.py",
+    "topo_map.py",
     "camera_detect.py",
     "install.py",
     "requirements.txt",
