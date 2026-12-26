@@ -23,23 +23,35 @@ A comprehensive PySide6 GUI application for processing drone imagery into Digita
 
 ### Standalone installer
 
-The standalone installer does not need Python or conda already installed.
+There are two different steps.
 
-1. Build the installer on the computer that will package the app:
+**Build the installer.** The computer that packages DroneDEM must already have Python 3 installed. Conda is optional. A normal Mac Terminal, Windows Command Prompt, or PowerShell window is enough if `python3`, `python`, or `py` works there.
+
+macOS Terminal:
 
 ```bash
 python3 packaging/build_installer.py
 ```
 
-2. Open `dist/DroneDEM-1.1.0-macOS-arm64.dmg` on Apple Silicon, or the matching disk image for the Mac you built on.
-3. Double-click **Install DroneDEM**.
-4. When it finishes, open **DroneDEM** from your Applications folder.
+Windows Command Prompt or PowerShell:
 
-The installer downloads a private Python, the Python packages, and OpenMVS, then writes `~/Applications/DroneDEM.app`.
+```bat
+python packaging\build_installer.py
+```
+
+If `python` is not found on Windows, try `py packaging\build_installer.py`.
+
+**Install and run DroneDEM.** The finished installer does not need Python or conda already installed. It downloads a private Python, the Python packages, and OpenMVS.
+
+1. On macOS, open `dist/DroneDEM-1.1.0-macOS-arm64.dmg` on Apple Silicon, or the matching disk image for the Mac you built on.
+2. Double-click **Install DroneDEM**.
+3. When it finishes, open **DroneDEM** from your Applications folder.
+
+The macOS installer writes `~/Applications/DroneDEM.app`.
 
 The macOS disk image and installer app are codesigned with the best certificate on the build machine. A Developer ID Application certificate and Apple notarization are required before other Macs can open the download without a Gatekeeper warning.
 
-On Windows, run `packaging/build_installer.py`, then start `Install DroneDEM.bat` from `dist/windows-x64`.
+On Windows, after the build finishes, start `Install DroneDEM.bat` from `dist\windows-x64`. That installer also downloads a private Python, so the customer does not need Python or conda.
 
 ### Developer setup
 
