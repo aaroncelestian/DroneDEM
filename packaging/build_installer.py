@@ -118,6 +118,9 @@ def build_macos():
     subprocess.check_call([
         "osacompile", "-o", str(app), str(HERE / "Install_DroneDEM.applescript")
     ])
+    icon = ROOT / "assets" / "drone_icon.icns"
+    if icon.exists():
+        shutil.copy2(str(icon), str(app / "Contents" / "Resources" / "applet.icns"))
     identity = sign_macos(app)
 
     dmg = DIST / ("DroneDEM-%s-macOS-%s.dmg" % (VERSION, arch))

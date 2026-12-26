@@ -223,6 +223,9 @@ def write_macos_app(app: Path, resources: Path) -> None:
         'exec "$RESOURCES/venv/bin/python" "$RESOURCES/app/dem_gui_main.py"\n',
         encoding="utf-8")
     launcher.chmod(0o755)
+    icon = resources / "app" / "assets" / "drone_icon.icns"
+    if icon.exists():
+        shutil.copy2(icon, app / "Contents" / "Resources" / "DroneDEM.icns")
     (app / "Contents" / "Info.plist").write_text(
         """<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -235,6 +238,7 @@ def write_macos_app(app: Path, resources: Path) -> None:
   <key>CFBundleShortVersionString</key><string>1.1.0</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>DroneDEM</string>
+  <key>CFBundleIconFile</key><string>DroneDEM</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>

@@ -409,6 +409,9 @@ def main():
     app.setApplicationName("DroneDEM")
     app.setApplicationVersion("1.0")
     app.setOrganizationName("DroneDEM Suite")
+    icon_path = Path(__file__).parent / "assets" / "drone_icon.png"
+    if icon_path.exists():
+        app.setWindowIcon(QIcon(str(icon_path)))
     
     # Create and show main window
     window = DroneDEMMainWindow()
