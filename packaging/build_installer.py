@@ -32,6 +32,9 @@ PAYLOAD_NAMES = (
     "photo_files.py",
     "gui_support.py",
     "matplotlib_config.py",
+    "topo_transects.py",
+    "pit_map.py",
+    "camera_detect.py",
     "install.py",
     "requirements.txt",
     "README.md",
@@ -40,6 +43,37 @@ PAYLOAD_NAMES = (
     "gui_dialogs",
     "assets",
 )
+
+
+def codesign_identity():
+    try:
+        text = subprocess.check_output(
+            ["security", "find-identity", "-v", "-p", "codesigning"], text=True)
+    except (OSError, subprocess.CalledProcessError):
+        return "-"
+    developer = development = None
+    for line in text.splitlines():
+        if '"' not in line:
+            continue
+        name = line.split('"')[1]
+        if name.startswith("Developer ID Application:") and developer is None:
+            developer = name
+        elif name.startswith("Apple Development:") and development is None:
+            development = name
+    return developer or development or "-"
+
+
+def sign_macos(path):
+    identity = codesign_identity()
+    command = ["codesign", "--force", "--deep", "--sign", identity, str(path)]
+    if identity != "-":
+        stamped = subprocess.run(command + ["--timestamp"])
+        if stamped.returncode == 0:
+            print("Signed", path, "with", identity)
+            return identity
+    subprocess.check_call(command)
+    print("Signed", path, "with", identity)
+    return identity
 
 
 def copy_payload(dest):
@@ -84,6 +118,7 @@ def build_macos():
     subprocess.check_call([
         "osacompile", "-o", str(app), str(HERE / "Install_DroneDEM.applescript")
     ])
+    identity = sign_macos(app)
 
     dmg = DIST / ("DroneDEM-%s-macOS-%s.dmg" % (VERSION, arch))
     if dmg.exists():
@@ -92,7 +127,11 @@ def build_macos():
         "hdiutil", "create", "-volname", "DroneDEM", "-srcfolder", str(stage),
         "-ov", "-format", "UDZO", str(dmg)
     ])
+    sign_macos(dmg)
     print("Built", dmg)
+    if identity.startswith("Apple Development:"):
+        print("This Mac can open the signed installer. Other Macs still need a "
+              "Developer ID certificate and Apple notarization.")
     return dmg
 
 

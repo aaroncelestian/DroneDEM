@@ -35,6 +35,16 @@ class ProjectManagerTab(QWidget):
         header_label = QLabel("Project Management")
         header_label.setFont(QFont("Arial", 16, QFont.Bold))
         layout.addWidget(header_label)
+
+        self.checklist_label = QLabel(
+            "No project is loaded. Work through the tabs in this order:\n"
+            "1. Project — create or open a project and choose the photo folder\n"
+            "2. Photos — extract GPS and camera metadata\n"
+            "3. Flight — check coverage\n"
+            "4. Build — make the DEM and orthomosaic\n"
+            "5. Maps — review the results")
+        self.checklist_label.setWordWrap(True)
+        layout.addWidget(self.checklist_label)
         
         # Create splitter for project info and recent projects
         splitter = QSplitter(Qt.Horizontal)
@@ -252,6 +262,7 @@ class ProjectManagerTab(QWidget):
             self.current_project = config_path.parent
             
             # Update UI
+            self.checklist_label.setVisible(False)
             self.update_project_display()
             
             # Enable project-specific buttons
@@ -330,6 +341,7 @@ class ProjectManagerTab(QWidget):
             self.created_date_label.setText("-")
             self.status_label.setText("No project")
             self.description_text.clear()
+            self.checklist_label.setVisible(True)
             
             # Disable buttons
             self.save_project_btn.setEnabled(False)

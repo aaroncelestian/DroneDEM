@@ -85,6 +85,134 @@ def transect(shore, fraction, surface, window=300.0):
     return distance[:end], path[:end], np.degrees(np.arctan2(*normal)) % 360
 
 
+def sample_line(start, end, spacing=SPACING):
+    """Points every `spacing` metres from start to end, in map coordinates."""
+    start = np.asarray(start, dtype="float64")
+    end = np.asarray(end, dtype="float64")
+    length = float(np.linalg.norm(end - start))
+    if length < spacing:
+        raise ValueError("A profile needs two points at least half a metre apart.")
+    count = int(length / spacing) + 1
+    distance = np.linspace(0, length, count)
+    path = start + (end - start) * (distance / length)[:, None]
+    return distance, path
+
+
+def build_user_transects(run, lines, surface_name="dsm_filled", log=print):
+    """Draw elevation profiles between the lines the user placed.
+
+    `lines` is a list of {"name", "start": [easting, northing], "end": [easting, northing]}.
+    Writes products/topo_transects.png, products/topo_transects.csv and products/transects.json.
+    """
+    import json
+
+    run = Path(run)
+    results, products = run / "results", run / "products"
+    products.mkdir(parents=True, exist_ok=True)
+    if not lines:
+        raise ValueError("Add at least one profile before drawing.")
+    surface_path = results / f"{surface_name}.tif"
+    if not surface_path.exists():
+        raise FileNotFoundError(f"{surface_path.name} is not in this run.")
+    surface = Grid(surface_path, 0.5)
+    cells_path = results / f"{surface_name}_cells.tif"
+    guess = Grid(cells_path, 0.5, Resampling.nearest) if cells_path.exists() else None
+    terrain_path = results / "usgs_terrain.tif"
+    if not terrain_path.exists():
+        terrain_path = results / "reference_terrain.tif"
+    terrain = Grid(terrain_path, 1.0) if terrain_path.exists() else None
+
+    drawn = []
+    for line in lines:
+        distance, path = sample_line(line["start"], line["end"])
+        inside = np.flatnonzero(np.isfinite(surface.at(path)))
+        if len(inside) < 2:
+            raise ValueError(f"{line['name']} does not cross the elevation model.")
+        drawn.append((line["name"], distance, path))
+
+    label = "Surface" if surface_name.startswith("dsm") else "Bare ground"
+    fig = plt.figure(figsize=(18, max(8, 2.4 * len(drawn) + 1)))
+    grid = fig.add_gridspec(len(drawn), 2, width_ratios=[1.15, 1], hspace=0.45, wspace=0.16)
+    ax = fig.add_subplot(grid[:, 0])
+    z = surface.data
+    bounds = surface.bounds
+    extent = (bounds.left, bounds.right, bounds.bottom, bounds.top)
+    low, high = np.nanpercentile(z, [1, 99])
+    shade = LightSource(315, 45).hillshade(np.where(np.isfinite(z), z, low), vert_exag=2,
+                                           dx=surface.dx, dy=surface.dy)
+    norm = plt.Normalize(low, high)
+    cmap = plt.get_cmap("terrain")
+    rgb = np.clip(cmap(norm(z) * 0.9)[..., :3] * (0.35 + 0.9 * shade[..., None]), 0, 1)
+    rgb[~np.isfinite(z)] = 1
+    ax.imshow(rgb, extent=extent)
+    shown = matplotlib.colors.LinearSegmentedColormap.from_list("t", cmap(np.linspace(0, 0.9, 256)))
+    fig.colorbar(plt.cm.ScalarMappable(norm, shown), ax=ax, label="Elevation (m)",
+                 orientation="horizontal", shrink=0.7, pad=0.07)
+    ax.set(xlabel="Easting (m)", ylabel="Northing (m)", title=f"{label} elevation and profiles")
+    ax.ticklabel_format(useOffset=False, style="plain")
+    ax.grid(False)
+
+    rows = []
+    profiles = []
+    longest = 1.0
+    for index, (name, distance, path) in enumerate(drawn):
+        color = COLORS[index % len(COLORS)]
+        heights = surface.at(path)
+        reference = terrain.at(path) if terrain is not None else np.full(len(path), np.nan)
+        estimated = guess.at(path, order=0) > 0.5 if guess is not None else np.zeros(len(path), bool)
+        bearing = np.degrees(np.arctan2(path[-1, 0] - path[0, 0], path[-1, 1] - path[0, 1])) % 360
+        ax.plot(*path.T, color="white", lw=4.5, zorder=4)
+        ax.plot(*path.T, color=color, lw=2.2, zorder=5)
+        ax.plot(*path[0], "o", color=color, mec="white", ms=8, zorder=6)
+        ax.text(*path[0], f"  {name}", color=color, fontsize=12, fontweight="bold", va="center")
+        profiles.append((name, color, distance, heights, reference, estimated, bearing))
+        longest = max(longest, distance[-1])
+        rows += [[name, f"{d:.1f}", f"{x:.2f}", f"{y:.2f}",
+                  "" if np.isnan(h) else f"{h:.3f}", int(e),
+                  "" if np.isnan(u) else f"{u:.3f}"]
+                 for d, (x, y), h, e, u in zip(distance, path, heights, estimated, reference)]
+        log(f"{name}: {distance[-1]:.0f} m, bearing {bearing:.0f}")
+
+    bottom = min(np.nanmin(p[3]) for p in profiles) - 1
+    top_values = [np.nanmax(p[3]) for p in profiles]
+    if terrain is not None:
+        top_values += [np.nanmax(p[4]) for p in profiles if np.isfinite(p[4]).any()]
+    top = max(top_values) + 1.5
+    first = None
+    panel = None
+    for index, (name, color, distance, heights, reference, estimated, bearing) in enumerate(profiles):
+        panel = fig.add_subplot(grid[index, 1], sharex=first, sharey=first)
+        first = first or panel
+        panel.fill_between(distance, bottom, heights, color=color, alpha=0.10, lw=0)
+        if estimated.any():
+            panel.fill_between(distance, bottom, top, where=estimated, color="0.6", alpha=0.35, lw=0,
+                               label="Gap filled (estimated)")
+        if terrain is not None:
+            panel.plot(distance, reference, color="0.45", lw=1.1, ls="--", label="Reference terrain")
+        panel.plot(distance, heights, color=color, lw=1.6, label=label)
+        panel.set(xlim=(0, longest), ylim=(bottom, top), ylabel="Elevation (m)")
+        panel.set_title(f"{name}, bearing {bearing:.0f}°", loc="left", color=color, fontweight="bold")
+        panel.grid(alpha=0.3)
+        if index == 0:
+            panel.legend(loc="best", fontsize=9)
+    if panel is not None:
+        panel.set_xlabel("Distance along profile (m)")
+
+    image = products / "topo_transects.png"
+    table = products / "topo_transects.csv"
+    fig.savefig(image, dpi=200, bbox_inches="tight")
+    plt.close(fig)
+    with open(table, "w", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["transect", "distance_m", "easting_m", "northing_m", "elevation_m",
+                         "estimated", "reference_elevation_m"])
+        writer.writerows(rows)
+    (products / "transects.json").write_text(json.dumps(
+        {"surface": surface_name, "lines": lines}, indent=1))
+    log(str(image))
+    return image
+
+
 def main():
     run = Path(sys.argv[1]).expanduser() if len(sys.argv) > 1 else Path.home() / "DroneDEM_runs/full"
     results, products = run / "results", run / "products"

@@ -135,14 +135,17 @@ PRODUCT_MAPS = (
     ("Bare-ground picture", "products/dtm_filled_picture.png"),
     ("Orthomosaic", "products/orthomosaic.png"),
     ("Coverage", "products/coverage.png"),
-    ("DTM minus USGS", "products/dtm_minus_usgs.png"),
+    ("DTM minus reference terrain", "products/dtm_minus_terrain.png"),
     ("Photo placement", "products/photo_placement.png"),
     ("Relief overview", "products/fullres/channel_relief_overview.png"),
     ("Bare-ground relief", "products/bare_ground/channel_relief_overview.png"),
+    ("Elevation profiles", "products/topo_transects.png"),
+    ("Pit map", "products/dem_pits_latlong.png"),
+    ("Pit close-up", "products/dem_pits_closeup.png"),
 )
 
 
-def survey_selection(survey: pd.DataFrame, mode: str = "all") -> Selection:
+def survey_selection(survey: pd.DataFrame, mode: str = "all", half_size: float = 155.0) -> Selection:
     """Photo selection for a new survey. 'test' keeps a block around the survey centre."""
     if mode == "all":
         return Selection()
@@ -151,7 +154,8 @@ def survey_selection(survey: pd.DataFrame, mode: str = "all") -> Selection:
     photos = select_photos(survey, Selection())
     if photos.empty:
         raise ReconstructionError("No usable nadir photos were found in this survey.")
-    return Selection(center=(float(photos["utm_x"].median()), float(photos["utm_y"].median())))
+    return Selection(center=(float(photos["utm_x"].median()), float(photos["utm_y"].median())),
+                     half_size=float(half_size))
 
 
 def product_maps(project: Path) -> list:
@@ -166,6 +170,31 @@ def product_maps(project: Path) -> list:
         fallback = project / "products" / "dsm_hillshade.png"
         if fallback.exists():
             found.insert(0, ("Surface hillshade", fallback))
+    if not any(label == "DTM minus reference terrain" for label, _ in found):
+        fallback = project / "products" / "dtm_minus_usgs.png"
+        if fallback.exists():
+            found.append(("DTM minus reference terrain", fallback))
+    return found
+
+
+PRODUCT_TABLES = (
+    ("Prepared photos", "cameras_in.json"),
+    ("Build steps", "steps.json"),
+    ("Check results", "check.json"),
+    ("Elevation profiles", "products/topo_transects.csv"),
+    ("Pits", "products/pits_latlong.csv"),
+    ("Run log", "log.txt"),
+)
+
+
+def product_tables(project: Path) -> list:
+    """Existing tables and logs in a run folder, as (label, path) pairs."""
+    project = Path(project)
+    found = []
+    for label, relative in PRODUCT_TABLES:
+        path = project / relative
+        if path.exists():
+            found.append((label, path))
     return found
 
 
@@ -184,7 +213,7 @@ def check_summary(result: dict) -> str:
                      f"interior holes {dsm['interior_hole_fraction']:.1%}.")
     terrain = result.get("against_usgs")
     if terrain:
-        lines.append(f"Against USGS: median {terrain['median_m']} m, "
+        lines.append(f"Against reference terrain: median {terrain['median_m']} m, "
                      f"spread {terrain['spread_m']} m, "
                      f"bend and tilt {terrain['bend_and_tilt_m']} m.")
     lines.append("Look over the maps for steps, holes and seams.")
@@ -590,7 +619,8 @@ def _stream(command, log_path: Path, on_line, should_stop) -> None:
 
 def run_reconstruction(project: Path, options: Optional[dict] = None, log: Log = print,
                        progress: Callable[[int, str], None] = lambda value, stage: None,
-                       should_stop: Callable[[], bool] = lambda: False) -> dict:
+                       should_stop: Callable[[], bool] = lambda: False,
+                       on_step: Optional[Callable[[str], None]] = None) -> dict:
     """Run every step that is not already up to date. Returns minutes spent per step."""
     import surface_products
 
@@ -613,6 +643,8 @@ def run_reconstruction(project: Path, options: Optional[dict] = None, log: Log =
         """Skip a step whose inputs have not changed since it last finished."""
         if state.get(name, {}).get("recipe") == recipe and all(f.exists() for f in files):
             log(f"{name}: already done")
+            if on_step:
+                on_step(name)
             return
         state.pop(name, None)
         started = time.time()
@@ -629,6 +661,8 @@ def run_reconstruction(project: Path, options: Optional[dict] = None, log: Log =
         state[name] = {"recipe": recipe, "minutes": minutes}
         state_path.write_text(json.dumps(state, indent=1))
         log(f"{name}: finished in {minutes} min")
+        if on_step:
+            on_step(name)
 
     def cameras():
         def line(text):
@@ -721,7 +755,7 @@ def output_paths(project: Path) -> dict:
 
 
 def terrain_reference(project: Path) -> Optional[Path]:
-    """USGS terrain over the DTM's extent, or None if it cannot be downloaded."""
+    """Reference terrain over the DTM's extent, or None if it cannot be downloaded."""
     import rasterio
 
     with rasterio.open(output_paths(project)["dtm"]) as src:
@@ -742,7 +776,7 @@ def terrain_reference(project: Path) -> Optional[Path]:
 
 
 def compare_with_terrain(project: Path) -> Optional[dict]:
-    """DTM minus USGS. A bend or tilt here means the model is warped, however low its error."""
+    """DTM minus reference terrain. A bend or tilt here means the model is warped."""
     reference = terrain_reference(project)
     if reference is None:
         return None
@@ -837,6 +871,8 @@ def dsm_summary(path: Path) -> dict:
 
 def make_products(project: Path) -> list:
     """Write PNG maps of the DSM/DTM and of how many placed photos see each spot."""
+    import matplotlib
+    matplotlib.use("Agg")
     import matplotlib_config  # noqa: F401
     import matplotlib.pyplot as plt
     from matplotlib.colors import LightSource
@@ -886,8 +922,8 @@ def make_products(project: Path) -> list:
         y = bounds.top - (rows + 0.5) * (bounds.top - bounds.bottom) / data.shape[0]
         gap = data.filled(np.nan) - sample_raster(
             terrain_reference(project), x.ravel(), y.ravel()).reshape(data.shape)
-        written.append(_map_image(plt, gap, bounds, folder / "dtm_minus_usgs.png",
-                                  f"DTM minus USGS terrain: {project.name}",
+        written.append(_map_image(plt, gap, bounds, folder / "dtm_minus_terrain.png",
+                                  f"DTM minus reference terrain: {project.name}",
                                   "Difference (m)", cmap="RdBu_r", vmin=-3, vmax=3))
     if outputs["orthophoto"].exists():
         written.append(_orthomosaic_preview(outputs["orthophoto"], folder, plt, project.name))

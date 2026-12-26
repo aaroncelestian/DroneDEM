@@ -37,6 +37,8 @@ python3 packaging/build_installer.py
 
 The installer downloads a private Python, the Python packages, and OpenMVS, then writes `~/Applications/DroneDEM.app`.
 
+The macOS disk image and installer app are codesigned with the best certificate on the build machine. A Developer ID Application certificate and Apple notarization are required before other Macs can open the download without a Gatekeeper warning.
+
 On Windows, run `packaging/build_installer.py`, then start `Install DroneDEM.bat` from `dist/windows-x64`.
 
 ### Developer setup
@@ -136,7 +138,8 @@ python reconstruction_runner.py products pilot
 
 #### 4. Maps
 - Open the **Maps** tab
-- Review hillshade, orthomosaic, coverage and USGS comparison
+- Review hillshade, orthomosaic, coverage and reference-terrain comparison
+- Place elevation profiles and pits on the finished map
 - Click **Make surface relief maps** or **Make bare-ground relief maps** to remove the broad slope
 
 ### Output Files
@@ -148,12 +151,12 @@ Each processing stage creates organized output directories:
 
 Reconstruction runs are kept in `~/DroneDEM_runs/<name>/`:
 
-- **results/**: `dsm.tif`, `dtm.tif`, `orthomosaic.tif` and the USGS terrain used for comparison
+- **results/**: `dsm.tif`, `dtm.tif`, `orthomosaic.tif` and the reference terrain used for comparison
 - **results/** also has `dsm_filled.tif` and `dtm_filled.tif`, where gaps are estimated by
-  interpolating the difference from USGS terrain, and `dsm_filled_cells.tif`, which is 1 where
+  interpolating the difference from the reference terrain, and `dsm_filled_cells.tif`, which is 1 where
   the filled DSM is an estimate. The unfilled files hold measured surface only, apart from
   very small holes.
-- **products/**: hillshade, coverage, orthomosaic and DTM-minus-USGS maps
+- **products/**: hillshade, coverage, orthomosaic and DTM-minus-reference-terrain maps
 - **check.json**, **log.txt**: check results and the full log
 
 ### Accuracy
@@ -171,11 +174,7 @@ Reconstruction runs are kept in `~/DroneDEM_runs/<name>/`:
 
 ### Camera Presets
 
-The application includes presets for common drone cameras:
-- DJI Mavic Air 2
-- DJI Mini 2
-- DJI Air 2S
-- Custom sensor parameters can be configured manually
+DroneDEM reads the camera make, model and focal length from the photos. A calibrated lens is stored for the DJI Mini 4 Pro. Other cameras can be saved from the Build tab, or COLMAP can estimate the lens from the photos.
 
 ### Processing Parameters
 

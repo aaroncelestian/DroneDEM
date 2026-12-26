@@ -150,7 +150,7 @@ def build_relief(run, scale=60.0, bare=False, log=print):
         Image.fromarray(rgb).save(out / f"{name}.jpg", quality=95, subsampling=0)
     write_dem(out / "channel_relief_m.tif", relief, bounds.left, bounds.top, cell, crs)
 
-    # Side by side with USGS: what shows in both is unlikely to be a processing artefact
+    # Side by side with the reference terrain: what shows in both is unlikely to be a processing artefact
     x = bounds.left + (np.arange(small.shape[1]) + 0.5) * factor * cell
     y = bounds.top - (np.arange(small.shape[0]) + 0.5) * factor * cell
     gx, gy = np.meshgrid(x, y)
@@ -163,7 +163,8 @@ def build_relief(run, scale=60.0, bare=False, log=print):
     usgs = np.where(np.isfinite(small), usgs.reshape(gx.shape), np.nan)
     fig, axes = plt.subplots(1, 2, figsize=(22, 11.5), sharex=True, sharey=True)
     extent = (bounds.left, bounds.right, bounds.bottom, bounds.top)
-    for ax, z, title in zip(axes, (small, usgs), ("Drone, bare ground" if bare else "Drone survey", "USGS terrain")):
+    for ax, z, title in zip(axes, (small, usgs),
+                            ("Drone, bare ground" if bare else "Drone survey", "Reference terrain")):
         gap = z - local_trend(z, scale / (factor * cell))
         shade = soft_light(_nearest_fill(z), factor * cell)
         rgb = np.clip(RELIEF_MAP(RELIEF_NORM(gap))[..., :3] * brightness(shade), 0, 1)

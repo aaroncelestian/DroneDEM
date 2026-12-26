@@ -27,7 +27,7 @@ _reexec_project_venv()
 
 from PySide6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QVBoxLayout, 
                                QHBoxLayout, QWidget, QLabel, QProgressBar, QTextEdit,
-                               QMenuBar, QStatusBar, QSplitter, QFrame)
+                               QMenuBar, QStatusBar, QSplitter, QFrame, QMessageBox)
 from PySide6.QtCore import Qt, QThread, QTimer, Signal, QSettings
 from PySide6.QtGui import QIcon, QFont, QPixmap, QAction
 
@@ -122,6 +122,9 @@ class DroneDEMMainWindow(QMainWindow):
         self.reconstruction_tab.processing_completed.connect(
             self.maps_tab.show_run
         )
+        self.reconstruction_tab.build_started.connect(self.maps_tab.watch_run)
+        self.reconstruction_tab.products_updated.connect(self.maps_tab.refresh_live)
+        self.reconstruction_tab.build_stopped.connect(self.maps_tab.stop_watch)
 
         self.project_tab.project_loaded.connect(self.on_project_loaded)
         
@@ -270,6 +273,10 @@ class DroneDEMMainWindow(QMainWindow):
         
         self.log_text.append(formatted_message)
         self.processing_log.append(formatted_message)
+        max_entries = self.settings.value("general/max_log_entries", 1000, type=int)
+        if len(self.processing_log) > max_entries:
+            self.processing_log = self.processing_log[-max_entries:]
+            self.log_text.setPlainText("\n".join(self.processing_log))
         
         # Auto-scroll to bottom
         scrollbar = self.log_text.verticalScrollBar()
@@ -296,7 +303,8 @@ class DroneDEMMainWindow(QMainWindow):
         """Show application settings dialog"""
         from gui_dialogs.settings_dialog import SettingsDialog
         dialog = SettingsDialog(self)
-        dialog.exec()
+        if dialog.exec():
+            self.apply_app_settings()
     
     def show_about(self):
         """Show about dialog"""
@@ -351,10 +359,23 @@ class DroneDEMMainWindow(QMainWindow):
         if geometry:
             self.restoreGeometry(geometry)
         
-        # Restore last project
+        self.apply_app_settings()
         last_project = self.settings.value("last_project")
-        if last_project and Path(last_project).exists():
+        if (self.settings.value("general/auto_load", True, type=bool)
+                and last_project and Path(last_project).exists()):
             self.project_tab.load_project(last_project)
+
+    def apply_app_settings(self):
+        """Push saved settings into the tabs and reconstruction engine."""
+        openmvs = str(self.settings.value("tools/openmvs_path", "") or "").strip()
+        if openmvs:
+            os.environ["DRONEDEM_OPENMVS"] = openmvs
+        elif "DRONEDEM_OPENMVS" in os.environ and not os.environ.get("DRONEDEM_OPENMVS_LOCKED"):
+            # Keep a path set by the standalone launcher.
+            pass
+        if hasattr(self, "reconstruction_tab"):
+            self.reconstruction_tab.apply_app_defaults()
+            self.reconstruction_tab.refresh_engine()
     
     def save_settings(self):
         """Save application settings"""
@@ -364,6 +385,13 @@ class DroneDEMMainWindow(QMainWindow):
     
     def closeEvent(self, event):
         """Handle application close event"""
+        if self.settings.value("general/confirm_close", False, type=bool):
+            reply = QMessageBox.question(
+                self, "Close DroneDEM", "Close DroneDEM?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if reply != QMessageBox.Yes:
+                event.ignore()
+                return
         self.reconstruction_tab.shutdown()
         self.maps_tab.shutdown()
         self.save_settings()

@@ -20,7 +20,6 @@ try:
     CARTOPY_AVAILABLE = True
 except ImportError:
     CARTOPY_AVAILABLE = False
-    print("Cartopy not available. Install with: pip install cartopy")
 
 # Import mosaic generator
 try:
@@ -28,7 +27,6 @@ try:
     MOSAIC_AVAILABLE = True
 except ImportError:
     MOSAIC_AVAILABLE = False
-    print("Image mosaic generator not available. Check image_mosaic_generator.py")
 
 class FlightPathAnalyzer:
     """

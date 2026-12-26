@@ -52,6 +52,7 @@ class MetadataExtractionWorker(QThread):
             # Apply sensor parameters
             extractor.sensor_width_mm = self.sensor_width
             extractor.sensor_height_mm = self.sensor_height
+            extractor.auto_detect_camera = False
             
             self.log_message.emit(f"Using {max_workers} parallel workers for faster processing")
             self.progress_updated.emit(10, "Starting parallel metadata extraction...")
@@ -122,7 +123,7 @@ class MetadataExtractionTab(QWidget):
         # Image directory
         input_layout.addWidget(QLabel("Image Directory:"), 0, 0)
         self.image_dir_edit = QLineEdit()
-        self.image_dir_edit.setPlaceholderText("Select directory containing DNG files...")
+        self.image_dir_edit.setPlaceholderText("Select directory containing drone photos...")
         input_layout.addWidget(self.image_dir_edit, 0, 1)
         
         browse_btn = QPushButton("Browse...")
@@ -141,43 +142,26 @@ class MetadataExtractionTab(QWidget):
         
         layout.addWidget(input_group)
         
-        # Camera settings group
-        camera_group = QGroupBox("Camera Sensor Settings (optional, for the metadata table)")
+        camera_group = QGroupBox("Camera")
         camera_layout = QGridLayout(camera_group)
-        
-        # Sensor dimensions
-        camera_layout.addWidget(QLabel("Sensor Width (mm):"), 0, 0)
+        self.camera_label = QLabel("Camera: choose a photo folder to detect it.")
+        self.camera_label.setWordWrap(True)
+        camera_layout.addWidget(self.camera_label, 0, 0, 1, 4)
+        camera_layout.addWidget(QLabel("Sensor Width (mm):"), 1, 0)
         self.sensor_width_spin = QDoubleSpinBox()
         self.sensor_width_spin.setRange(1.0, 50.0)
-        self.sensor_width_spin.setValue(9.7)  # DJI Mini 4 Pro default
+        self.sensor_width_spin.setValue(9.7)
         self.sensor_width_spin.setDecimals(2)
-        camera_layout.addWidget(self.sensor_width_spin, 0, 1)
-        
-        camera_layout.addWidget(QLabel("Sensor Height (mm):"), 0, 2)
+        camera_layout.addWidget(self.sensor_width_spin, 1, 1)
+        camera_layout.addWidget(QLabel("Sensor Height (mm):"), 1, 2)
         self.sensor_height_spin = QDoubleSpinBox()
         self.sensor_height_spin.setRange(1.0, 50.0)
-        self.sensor_height_spin.setValue(7.3)  # DJI Mini 4 Pro default
+        self.sensor_height_spin.setValue(7.3)
         self.sensor_height_spin.setDecimals(2)
-        camera_layout.addWidget(self.sensor_height_spin, 0, 3)
-        
-        # Preset buttons
-        preset_layout = QHBoxLayout()
-        
-        mini4_btn = QPushButton("DJI Mini 4 Pro")
-        mini4_btn.clicked.connect(lambda: self.set_sensor_preset(9.7, 7.3))
-        preset_layout.addWidget(mini4_btn)
-        
-        air3_btn = QPushButton("DJI Air 3")
-        air3_btn.clicked.connect(lambda: self.set_sensor_preset(9.7, 7.3))
-        preset_layout.addWidget(air3_btn)
-        
-        mavic3_btn = QPushButton("DJI Mavic 3")
-        mavic3_btn.clicked.connect(lambda: self.set_sensor_preset(17.3, 13.0))
-        preset_layout.addWidget(mavic3_btn)
-        
-        preset_layout.addStretch()
-        camera_layout.addLayout(preset_layout, 1, 0, 1, 4)
-        
+        camera_layout.addWidget(self.sensor_height_spin, 1, 3)
+        detect_btn = QPushButton("Detect from photos")
+        detect_btn.clicked.connect(self.detect_camera)
+        camera_layout.addWidget(detect_btn, 2, 0, 1, 2)
         layout.addWidget(camera_group)
         
         # Processing controls
@@ -221,10 +205,28 @@ class MetadataExtractionTab(QWidget):
         # Load project settings if available
         self.load_project_settings()
     
-    def set_sensor_preset(self, width, height):
-        """Set sensor dimensions from preset"""
-        self.sensor_width_spin.setValue(width)
-        self.sensor_height_spin.setValue(height)
+    def apply_detected_camera(self, detected):
+        if not detected:
+            self.camera_label.setText("Camera: not found in these photos. Enter the sensor size.")
+            return
+        if detected.get("sensor_width_mm"):
+            self.sensor_width_spin.setValue(float(detected["sensor_width_mm"]))
+        if detected.get("sensor_height_mm"):
+            self.sensor_height_spin.setValue(float(detected["sensor_height_mm"]))
+        focal = detected.get("focal_length_mm")
+        extra = f", {focal:.2f} mm" if focal else ""
+        self.camera_label.setText(f"Camera: {detected['name']}{extra}")
+        self.log_message.emit(self.camera_label.text())
+
+    def detect_camera(self):
+        folder = self.image_dir_edit.text().strip()
+        if not folder or not Path(folder).exists():
+            return
+        from camera_detect import detect_from_folder
+        try:
+            self.apply_detected_camera(detect_from_folder(folder))
+        except Exception as error:
+            self.camera_label.setText(f"Camera: detection failed ({error})")
     
     def browse_image_directory(self):
         """Browse for image directory"""
@@ -236,6 +238,7 @@ class MetadataExtractionTab(QWidget):
                 from photo_files import find_photos
                 photos = find_photos(project_image_dir)
                 self.log_message.emit(f"Using project image directory with {len(photos)} photos")
+                self.detect_camera()
                 return
         
         # Fallback to browse dialog
@@ -249,6 +252,7 @@ class MetadataExtractionTab(QWidget):
             from photo_files import find_photos
             photos = find_photos(directory)
             self.log_message.emit(f"Selected directory with {len(photos)} photos")
+            self.detect_camera()
     
     def browse_output_csv(self):
         """Browse for output CSV file"""
@@ -271,6 +275,7 @@ class MetadataExtractionTab(QWidget):
                 if project_path:
                     output_path = Path(project_path) / "metadata" / "image_metadata.csv"
                     self.output_csv_edit.setText(str(output_path))
+                self.detect_camera()
     
     def start_extraction(self):
         """Start metadata extraction process"""

@@ -42,6 +42,9 @@ APP_SOURCES = (
     "photo_files.py",
     "gui_support.py",
     "matplotlib_config.py",
+    "topo_transects.py",
+    "pit_map.py",
+    "camera_detect.py",
     "install.py",
     "requirements.txt",
     "README.md",
@@ -175,6 +178,37 @@ def copy_sources(payload: Path, dest: Path) -> None:
             shutil.copy2(source, target)
 
 
+def codesign_identity() -> str:
+    """Prefer a Developer ID certificate, then Apple Development, then ad-hoc."""
+    if sys.platform != "darwin":
+        return "-"
+    try:
+        text = subprocess.check_output(
+            ["security", "find-identity", "-v", "-p", "codesigning"], text=True)
+    except (OSError, subprocess.CalledProcessError):
+        return "-"
+    developer = development = None
+    for line in text.splitlines():
+        if '"' not in line:
+            continue
+        name = line.split('"')[1]
+        if name.startswith("Developer ID Application:") and developer is None:
+            developer = name
+        elif name.startswith("Apple Development:") and development is None:
+            development = name
+    return developer or development or "-"
+
+
+def sign_macos(path: Path) -> None:
+    identity = codesign_identity()
+    command = ["codesign", "--force", "--deep", "--sign", identity, str(path)]
+    if identity != "-":
+        stamped = subprocess.run(command + ["--timestamp"], check=False)
+        if stamped.returncode == 0:
+            return
+    subprocess.run(command, check=False)
+
+
 def write_macos_app(app: Path, resources: Path) -> None:
     macos = app / "Contents" / "MacOS"
     macos.mkdir(parents=True, exist_ok=True)
@@ -207,7 +241,7 @@ def write_macos_app(app: Path, resources: Path) -> None:
 </plist>
 """,
         encoding="utf-8")
-    subprocess.run(["codesign", "--force", "--deep", "-s", "-", str(app)], check=False)
+    sign_macos(app)
     subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(app)], check=False)
 
 

@@ -5,14 +5,15 @@ Reconstruction Tab - turns the photos into a DSM, DTM and orthomosaic
 
 import json
 import sys
+import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QUrl, Signal
+from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGridLayout,
                                QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-                               QMessageBox, QProgressBar, QPushButton, QSpinBox, QTextEdit,
-                               QVBoxLayout, QWidget)
+                               QListWidget, QMessageBox, QProgressBar, QPushButton, QSpinBox,
+                               QTextEdit, QVBoxLayout, QWidget)
 
 sys.path.append(str(Path(__file__).parent.parent))
 import reconstruction_runner as runner
@@ -24,6 +25,7 @@ class ReconstructionWorker(QThread):
 
     progress_updated = Signal(int, str)
     log_message = Signal(str)
+    products_updated = Signal(str)
     processing_completed = Signal(str, dict)  # project folder, check results
     processing_failed = Signal(str)
 
@@ -39,6 +41,13 @@ class ReconstructionWorker(QThread):
     def stop(self):
         self.should_stop = True
 
+    def publish_products(self, _step=""):
+        try:
+            runner.make_products(self.project)
+        except Exception as error:
+            self.log_message.emit(f"Could not refresh maps yet: {error}")
+        self.products_updated.emit(str(self.project))
+
     def run(self):
         awake = KeepAwake()
         try:
@@ -53,17 +62,20 @@ class ReconstructionWorker(QThread):
                 progress=lambda done, total: self.progress_updated.emit(
                     int(10 * done / total), f"Preparing photos {done}/{total}"),
                 camera=self.camera)
+            self.publish_products("Preparing photos")
             runner.run_reconstruction(
                 self.project, self.options, log=self.log_message.emit,
                 progress=lambda value, stage: self.progress_updated.emit(
                     10 + int(value * 0.85), stage),
-                should_stop=lambda: self.should_stop)
+                should_stop=lambda: self.should_stop,
+                on_step=self.publish_products)
             self.progress_updated.emit(96, "Checking results")
             result = runner.check_results(self.project)
-            runner.make_products(self.project)
+            self.publish_products("Checking results")
             self.progress_updated.emit(100, "Reconstruction finished")
             self.processing_completed.emit(str(self.project), result)
         except Exception as error:  # shown to the user in full
+            self.products_updated.emit(str(self.project))
             self.processing_failed.emit(str(error))
         finally:
             awake.stop()
@@ -73,19 +85,29 @@ class ReconstructionTab(QWidget):
     """Photos to DEM and orthomosaic with COLMAP and OpenMVS"""
 
     processing_completed = Signal(str)
+    build_started = Signal(str)
+    products_updated = Signal(str)
+    build_stopped = Signal()
     log_message = Signal(str)
     progress_updated = Signal(int, str)
 
     AREAS = [("All usable photos", "all"),
              ("Test block near the survey centre", "test")]
+    STEPS = ("Preparing photos", "Camera positions", "Point cloud", "Elevation models",
+             "Gap filling", "Orthomosaic", "Checking results", "Maps")
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.main_window = parent
         self.worker = None
+        self.started_at = None
         self.init_ui()
+        self.apply_app_defaults()
         self.refresh_engine()
         self.refresh_existing()
+        self.clock = QTimer(self)
+        self.clock.setInterval(1000)
+        self.clock.timeout.connect(self.update_elapsed)
 
     def init_ui(self):
         layout = QVBoxLayout(self)
@@ -108,8 +130,6 @@ class ReconstructionTab(QWidget):
         grid = QGridLayout(inputs)
         self.metadata_edit = QLineEdit()
         self.metadata_edit.setPlaceholderText("CSV from the Photos tab")
-        if runner.DEFAULT_METADATA.exists():
-            self.metadata_edit.setText(str(runner.DEFAULT_METADATA))
         self.runs_edit = QLineEdit(str(runner.RUNS_DIR))
         self.name_edit = QLineEdit("survey")
         for row, (label, edit, browse) in enumerate([
@@ -138,12 +158,17 @@ class ReconstructionTab(QWidget):
         self.dem_spin = self._spin(2, 200, runner.DEFAULT_OPTIONS["dem_cm"])
         self.ortho_spin = self._spin(2, 200, runner.DEFAULT_OPTIONS["ortho_cm"])
         self.min_height_spin = self._spin(0, 400, 5)
+        self.test_size_spin = self._spin(20, 2000, 155)
+        self.test_size_spin.setSuffix(" m")
+        self.test_size_spin.setEnabled(False)
+        self.area_combo.currentIndexChanged.connect(self.update_test_size)
         self.nadir_check = QCheckBox("Use only downward-looking photos when gimbal pitch is known")
         self.nadir_check.setChecked(True)
         fields = [("Photos:", self.area_combo), ("Point cloud quality:", self.quality_combo),
                   ("DEM resolution (cm):", self.dem_spin),
                   ("Orthomosaic resolution (cm):", self.ortho_spin),
-                  ("Minimum height (m):", self.min_height_spin)]
+                  ("Minimum height (m):", self.min_height_spin),
+                  ("Test block half-width:", self.test_size_spin)]
         for index, (label, widget) in enumerate(fields):
             grid.addWidget(QLabel(label), index // 2, (index % 2) * 2)
             grid.addWidget(widget, index // 2, (index % 2) * 2 + 1)
@@ -156,6 +181,7 @@ class ReconstructionTab(QWidget):
         self.camera_combo.currentTextChanged.connect(self.apply_camera_preset)
         self.sensor_spin = self._dspin(1.0, 70.0, 9.7, 2)
         self.focal_spin = self._dspin(0.1, 400.0, 6.72, 2)
+        self.detected_camera = None
         self.k1_spin = self._dspin(-2.0, 2.0, 0.0, 4)
         self.k2_spin = self._dspin(-2.0, 2.0, 0.0, 4)
         self.p1_spin = self._dspin(-1.0, 1.0, 0.0, 4)
@@ -182,12 +208,14 @@ class ReconstructionTab(QWidget):
         controls = QHBoxLayout()
         self.start_btn = QPushButton("Build DEM and Orthomosaic")
         self.start_btn.clicked.connect(self.start_processing)
-        self.stop_btn = QPushButton("Stop")
+        self.stop_btn = QPushButton("Cancel")
         self.stop_btn.clicked.connect(self.stop_processing)
         self.stop_btn.setEnabled(False)
         self.view_btn = QPushButton("Open Run Folder")
         self.view_btn.clicked.connect(self.view_results)
-        for button in (self.start_btn, self.stop_btn, self.view_btn):
+        self.maps_btn = QPushButton("Open Maps")
+        self.maps_btn.clicked.connect(self.open_maps)
+        for button in (self.start_btn, self.stop_btn, self.view_btn, self.maps_btn):
             button.setMinimumHeight(40)
             controls.addWidget(button)
         controls.addStretch()
@@ -195,11 +223,22 @@ class ReconstructionTab(QWidget):
 
         self.progress_bar = QProgressBar()
         self.progress_bar.setVisible(False)
+        self.progress_bar.setFormat("%p%")
         layout.addWidget(self.progress_bar)
+        progress_row = QHBoxLayout()
         self.status_label = QLabel("Ready")
         self.status_label.setWordWrap(True)
         self.status_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        layout.addWidget(self.status_label)
+        progress_row.addWidget(self.status_label, 1)
+        self.elapsed_label = QLabel("")
+        progress_row.addWidget(self.elapsed_label)
+        layout.addLayout(progress_row)
+
+        self.step_list = QListWidget()
+        self.step_list.setMaximumHeight(150)
+        for step in self.STEPS:
+            self.step_list.addItem(f"○  {step}")
+        layout.addWidget(self.step_list)
 
         self.check_view = QTextEdit()
         self.check_view.setReadOnly(True)
@@ -302,6 +341,31 @@ class ReconstructionTab(QWidget):
 
     def on_metadata_available(self, csv_path):
         self.metadata_edit.setText(csv_path)
+        self.detect_camera()
+
+    def update_test_size(self, *_):
+        self.test_size_spin.setEnabled(self.area_combo.currentData() == "test")
+
+    def detect_camera(self):
+        csv_path = Path(self.metadata_edit.text().strip())
+        if not csv_path.is_file():
+            return
+        from camera_detect import detect_from_csv
+        detected = detect_from_csv(csv_path)
+        if not detected:
+            return
+        self.detected_camera = detected
+        self.reload_cameras()
+        if detected.get("preset") and self.camera_combo.findText(detected["preset"]) >= 0:
+            self.camera_combo.setCurrentText(detected["preset"])
+        else:
+            self.camera_combo.setCurrentText("Custom")
+            if detected.get("sensor_width_mm"):
+                self.sensor_spin.setValue(float(detected["sensor_width_mm"]))
+            if detected.get("focal_length_mm"):
+                self.focal_spin.setValue(float(detected["focal_length_mm"]))
+            self.hold_camera.setChecked(True)
+        self.log_message.emit(f"Camera from photos: {detected['name']}")
 
     def load_project_settings(self):
         if not (self.main_window and hasattr(self.main_window, "project_tab")):
@@ -313,9 +377,25 @@ class ReconstructionTab(QWidget):
         csv_path = Path(project_path) / "metadata" / "image_metadata.csv"
         if csv_path.exists():
             self.metadata_edit.setText(str(csv_path))
+            self.detect_camera()
         if config.get("name"):
             self.name_edit.setText(run_slug(config["name"]))
+        self.apply_app_defaults()
         self.refresh_existing()
+
+    def apply_app_defaults(self):
+        if not (self.main_window and hasattr(self.main_window, "settings")):
+            return
+        settings = self.main_window.settings
+        runs = settings.value("paths/runs_dir", "")
+        if runs:
+            self.runs_edit.setText(str(runs))
+        dem = settings.value("defaults/dem_cm", None)
+        ortho = settings.value("defaults/ortho_cm", None)
+        if dem not in (None, ""):
+            self.dem_spin.setValue(int(dem))
+        if ortho not in (None, ""):
+            self.ortho_spin.setValue(int(ortho))
 
     def refresh_engine(self):
         try:
@@ -327,6 +407,7 @@ class ReconstructionTab(QWidget):
     def refresh_existing(self, *_):
         folder = self.project_folder()
         self.view_btn.setEnabled(folder.is_dir())
+        self.maps_btn.setEnabled(folder.is_dir())
         check = folder / "check.json"
         if check.exists() and not (self.worker and self.worker.isRunning()):
             try:
@@ -343,7 +424,8 @@ class ReconstructionTab(QWidget):
             return
         try:
             survey = runner.load_metadata(metadata)
-            selection = runner.survey_selection(survey, self.area_combo.currentData())
+            selection = runner.survey_selection(
+                survey, self.area_combo.currentData(), self.test_size_spin.value())
             selection.min_height = float(self.min_height_spin.value())
             selection.nadir_only = self.nadir_check.isChecked()
         except runner.ReconstructionError as error:
@@ -356,9 +438,11 @@ class ReconstructionTab(QWidget):
             metadata, selection, self.project_folder(), options, camera=self.current_camera())
         self.worker.progress_updated.connect(self.on_progress)
         self.worker.log_message.connect(self.log_message.emit)
+        self.worker.products_updated.connect(self.on_products)
         self.worker.processing_completed.connect(self.on_completed)
         self.worker.processing_failed.connect(self.on_failed)
         self._set_running(True)
+        self.build_started.emit(str(self.project_folder()))
         self.worker.start()
         self.log_message.emit("Started reconstruction")
 
@@ -366,7 +450,7 @@ class ReconstructionTab(QWidget):
         if self.worker and self.worker.isRunning():
             self.worker.stop()
             self.stop_btn.setEnabled(False)
-            self.status_label.setText("Stopping...")
+            self.status_label.setText("Cancelling after the current step...")
 
     def shutdown(self):
         """Stop the run before the window closes, so no process is left behind"""
@@ -384,12 +468,79 @@ class ReconstructionTab(QWidget):
         if running:
             self.progress_bar.setValue(0)
             self.status_label.setText("Starting...")
+            self.started_at = time.time()
+            self.elapsed_label.setText("Elapsed 0:00")
+            self.clock.start()
+            self.reset_steps()
+        else:
+            self.clock.stop()
         self.view_btn.setEnabled(self.project_folder().is_dir())
+        self.maps_btn.setEnabled(self.project_folder().is_dir())
+
+    def reset_steps(self):
+        for index, step in enumerate(self.STEPS):
+            self.step_list.item(index).setText(f"○  {step}")
+
+    def mark_steps(self, message):
+        folder = self.project_folder()
+        done = set()
+        steps_path = folder / "steps.json"
+        if steps_path.exists():
+            try:
+                done.update(json.loads(steps_path.read_text()).keys())
+            except (OSError, json.JSONDecodeError):
+                pass
+        if (folder / "cameras_in.json").exists():
+            done.add("Preparing photos")
+        if (folder / "check.json").exists() and not (self.worker and self.worker.isRunning()):
+            done.add("Checking results")
+        if runner.product_maps(folder):
+            done.add("Maps")
+        current = None
+        text = message or ""
+        if text.startswith("Preparing"):
+            current = "Preparing photos"
+        elif text.startswith("COLMAP") or text.startswith("Placing"):
+            current = "Camera positions"
+        elif text.startswith("OpenMVS"):
+            current = "Point cloud"
+        elif "DSM" in text or "Elevation" in text:
+            current = "Elevation models"
+        elif "Filling" in text:
+            current = "Gap filling"
+        elif text.startswith("Orthomosaic"):
+            current = "Orthomosaic"
+        elif text.startswith("Checking"):
+            current = "Checking results"
+        elif "finished" in text.lower() or text.startswith("Maps"):
+            current = "Maps"
+        for index, step in enumerate(self.STEPS):
+            if step in done and step != current:
+                mark = "✓"
+            elif step == current:
+                mark = "►"
+            else:
+                mark = "○"
+            self.step_list.item(index).setText(f"{mark}  {step}")
+
+    def update_elapsed(self):
+        if not self.started_at:
+            return
+        seconds = int(time.time() - self.started_at)
+        self.elapsed_label.setText(f"Elapsed {seconds // 60}:{seconds % 60:02d}")
+        self.mark_steps(self.status_label.text())
 
     def on_progress(self, value, message):
         self.progress_bar.setValue(value)
         self.status_label.setText(message)
+        self.mark_steps(message)
         self.progress_updated.emit(value, message)
+
+    def on_products(self, project):
+        self.view_btn.setEnabled(True)
+        self.maps_btn.setEnabled(True)
+        self.mark_steps(self.status_label.text())
+        self.products_updated.emit(project)
 
     def on_completed(self, project, result):
         self._set_running(False)
@@ -398,6 +549,7 @@ class ReconstructionTab(QWidget):
         self.status_label.setText(summary.splitlines()[0])
         self.check_view.setPlainText(summary)
         self.log_message.emit(summary)
+        self.mark_steps("Maps finished")
         if self.main_window and hasattr(self.main_window, "project_tab"):
             self.main_window.project_tab.update_processing_status(
                 "reconstructed", result["passes_numeric_checks"])
@@ -409,8 +561,21 @@ class ReconstructionTab(QWidget):
         first_line = message.splitlines()[0]
         self.status_label.setText(first_line)
         self.log_message.emit(message)
+        self.build_stopped.emit()
         if not (self.worker and self.worker.should_stop):
             QMessageBox.critical(self, "Reconstruction Failed", message)
 
     def view_results(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.project_folder())))
+
+    def open_maps(self):
+        folder = self.project_folder()
+        if not folder.is_dir():
+            return
+        if self.main_window and hasattr(self.main_window, "maps_tab"):
+            if self.worker and self.worker.isRunning():
+                self.main_window.maps_tab.watch_run(folder)
+            else:
+                self.main_window.maps_tab.show_run(str(folder))
+            if hasattr(self.main_window, "tab_widget"):
+                self.main_window.tab_widget.setCurrentWidget(self.main_window.maps_tab)

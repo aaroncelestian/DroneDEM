@@ -7,7 +7,7 @@ from pathlib import Path
 from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QLabel, 
                                QPushButton, QLineEdit, QTextEdit, QFileDialog,
                                QFormLayout, QDialogButtonBox, QMessageBox)
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSettings
 from PySide6.QtGui import QFont
 
 class NewProjectDialog(QDialog):
@@ -43,6 +43,10 @@ class NewProjectDialog(QDialog):
         location_layout = QHBoxLayout()
         self.location_edit = QLineEdit()
         self.location_edit.setPlaceholderText("Select project location...")
+        default_dir = QSettings("DroneDEM", "MainApp").value(
+            "paths/default_project_dir", str(Path.home() / "DroneDEM_Projects"))
+        if default_dir:
+            self.location_edit.setText(str(default_dir))
         location_layout.addWidget(self.location_edit)
         
         browse_btn = QPushButton("Browse...")

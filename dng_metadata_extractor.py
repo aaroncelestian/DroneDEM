@@ -64,6 +64,7 @@ class DroneMetadataExtractor:
         # DJI Mini 4 Pro sensor specifications (approximate)
         self.sensor_width_mm = 9.7  # mm
         self.sensor_height_mm = 7.3  # mm
+        self.auto_detect_camera = True
         
     def decimal_coords(self, coords, ref):
         """
@@ -778,6 +779,9 @@ class DroneMetadataExtractor:
             if 'EXIF FocalLength' in tags:
                 focal = tags['EXIF FocalLength']
                 metadata['focal_length_mm'] = float(focal.values[0])
+
+            if 'EXIF FocalLengthIn35mmFilm' in tags:
+                metadata['focal_length_35mm'] = float(tags['EXIF FocalLengthIn35mmFilm'].values[0])
             
             if 'EXIF FNumber' in tags:
                 aperture = tags['EXIF FNumber']
@@ -867,6 +871,17 @@ class DroneMetadataExtractor:
         
         print(f"Found {len(dng_files)} photos")
         print(f"Using {self.max_workers} parallel workers for processing")
+        if self.auto_detect_camera:
+            try:
+                from camera_detect import candidate_photos, detect_from_photo
+                detected = detect_from_photo((candidate_photos(self.image_dir) or dng_files)[0])
+                if detected.get("sensor_width_mm"):
+                    self.sensor_width_mm = float(detected["sensor_width_mm"])
+                if detected.get("sensor_height_mm"):
+                    self.sensor_height_mm = float(detected["sensor_height_mm"])
+                print(f"Camera: {detected.get('name', 'unknown')}")
+            except Exception as error:
+                print(f"Camera detection skipped: {error}")
         
         # Process images in parallel
         metadata_results = []
