@@ -17,9 +17,8 @@ from PySide6.QtGui import QIcon, QFont, QPixmap, QAction
 from gui_tabs.project_manager_tab import ProjectManagerTab
 from gui_tabs.metadata_tab import MetadataExtractionTab
 from gui_tabs.streamlined_flight_analysis_tab import StreamlinedFlightAnalysisTab
-from gui_tabs.feature_matching_tab import FeatureMatchingTab
-from gui_tabs.bundle_adjustment_tab import BundleAdjustmentTab
-from gui_tabs.dense_reconstruction_tab import DenseReconstructionTab
+from gui_tabs.reconstruction_tab import ReconstructionTab
+from gui_tabs.maps_tab import MapsTab
 
 class DroneDEMMainWindow(QMainWindow):
     """Main application window for DroneDEM processing suite"""
@@ -37,7 +36,7 @@ class DroneDEMMainWindow(QMainWindow):
         
     def init_ui(self):
         """Initialize the user interface"""
-        self.setWindowTitle("DroneDEM Processing Suite v1.0")
+        self.setWindowTitle("DroneDEM")
         self.setMinimumSize(1200, 800)
         
         # Set application icon (if available)
@@ -76,56 +75,36 @@ class DroneDEMMainWindow(QMainWindow):
         
     def init_tabs(self):
         """Initialize all processing tabs"""
-        # Project Manager Tab
         self.project_tab = ProjectManagerTab(self)
-        self.tab_widget.addTab(self.project_tab, "📁 Project")
-        
-        # Metadata Extraction Tab
+        self.tab_widget.addTab(self.project_tab, "1  Project")
+
         self.metadata_tab = MetadataExtractionTab(self)
-        self.tab_widget.addTab(self.metadata_tab, "📊 Metadata")
-        
-        # Flight Analysis Tab (Streamlined)
+        self.tab_widget.addTab(self.metadata_tab, "2  Photos")
+
         self.flight_tab = StreamlinedFlightAnalysisTab(self)
-        self.tab_widget.addTab(self.flight_tab, "✈️ Flight Analysis")
-        
-        # Feature Matching Tab
-        self.feature_tab = FeatureMatchingTab(self)
-        self.tab_widget.addTab(self.feature_tab, "🔍 Feature Matching")
-        
-        # Bundle Adjustment Tab
-        self.bundle_tab = BundleAdjustmentTab(self)
-        self.tab_widget.addTab(self.bundle_tab, "📐 Bundle Adjustment")
-        
-        # Dense Reconstruction Tab
-        self.dense_tab = DenseReconstructionTab(self)
-        self.tab_widget.addTab(self.dense_tab, "🏔️ Dense Reconstruction")
+        self.tab_widget.addTab(self.flight_tab, "3  Flight")
+
+        self.reconstruction_tab = ReconstructionTab(self)
+        self.tab_widget.addTab(self.reconstruction_tab, "4  Build")
+
+        self.maps_tab = MapsTab(self)
+        self.tab_widget.addTab(self.maps_tab, "5  Maps")
         
         # Connect tab signals
         self.connect_tab_signals()
         
     def connect_tab_signals(self):
         """Connect signals between tabs for workflow coordination"""
-        # Metadata -> Flight Analysis
         self.metadata_tab.processing_completed.connect(
             self.flight_tab.on_metadata_available
         )
-        
-        # Metadata -> Feature Matching
         self.metadata_tab.processing_completed.connect(
-            self.feature_tab.on_metadata_available
+            self.reconstruction_tab.on_metadata_available
         )
-        
-        # Feature Matching -> Bundle Adjustment
-        self.feature_tab.processing_completed.connect(
-            self.bundle_tab.on_features_available
+        self.reconstruction_tab.processing_completed.connect(
+            self.maps_tab.show_run
         )
-        
-        # Bundle Adjustment -> Dense Reconstruction
-        self.bundle_tab.processing_completed.connect(
-            self.dense_tab.on_bundle_adjustment_available
-        )
-        
-        # Project loaded -> Load settings on all tabs
+
         self.project_tab.project_loaded.connect(self.on_project_loaded)
         
         # Connect logging signals from all tabs
@@ -161,8 +140,8 @@ class DroneDEMMainWindow(QMainWindow):
         log_layout.addWidget(self.log_text)
         
         # Add welcome message
-        self.add_log_message("DroneDEM Processing Suite initialized")
-        self.add_log_message("Ready to process drone imagery for DEM generation")
+        self.add_log_message("DroneDEM ready")
+        self.add_log_message("Create a project, extract photo metadata, then build the DEM")
         
         return log_frame
     
@@ -304,16 +283,17 @@ class DroneDEMMainWindow(QMainWindow):
     def show_about(self):
         """Show about dialog"""
         from PySide6.QtWidgets import QMessageBox
-        QMessageBox.about(self, "About DroneDEM", 
-                         "DroneDEM Processing Suite v1.0\n\n"
-                         "A comprehensive tool for processing drone imagery\n"
-                         "to generate Digital Elevation Models (DEMs)\n\n"
-                         "Features:\n"
-                         "• Metadata extraction from DNG files\n"
-                         "• Feature detection and matching\n"
-                         "• Bundle adjustment optimization\n"
-                         "• Dense point cloud reconstruction\n"
-                         "• Flight path analysis and visualization")
+        QMessageBox.about(
+            self, "About DroneDEM",
+            "DroneDEM\n\n"
+            "Turn drone photos into a surface model, bare-ground model and orthomosaic.\n\n"
+            "Workflow:\n"
+            "1. Create a project and choose the photo folder\n"
+            "2. Extract GPS and camera metadata\n"
+            "3. Check the flight path\n"
+            "4. Build the DEM and orthomosaic\n"
+            "5. Review maps and make relief products\n\n"
+            "This application uses COLMAP and OpenMVS. OpenMVS is licensed under AGPLv3.")
     
     def set_project_path(self, path):
         """Set the current project path"""
@@ -331,10 +311,9 @@ class DroneDEMMainWindow(QMainWindow):
         # Load project settings on all tabs that have the method
         tabs_with_settings = [
             self.metadata_tab,
-            self.flight_tab, 
-            self.feature_tab,
-            self.bundle_tab,
-            self.dense_tab
+            self.flight_tab,
+            self.reconstruction_tab,
+            self.maps_tab,
         ]
         
         for tab in tabs_with_settings:
@@ -367,6 +346,8 @@ class DroneDEMMainWindow(QMainWindow):
     
     def closeEvent(self, event):
         """Handle application close event"""
+        self.reconstruction_tab.shutdown()
+        self.maps_tab.shutdown()
         self.save_settings()
         event.accept()
 
@@ -374,6 +355,9 @@ class DroneDEMMainWindow(QMainWindow):
 def main():
     """Main application entry point"""
     app = QApplication(sys.argv)
+    
+    # The app's styling uses light backgrounds, so keep text dark when macOS is in dark mode
+    app.styleHints().setColorScheme(Qt.ColorScheme.Light)
     
     # Set application properties
     app.setApplicationName("DroneDEM")

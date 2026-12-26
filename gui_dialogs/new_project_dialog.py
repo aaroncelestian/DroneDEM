@@ -54,7 +54,7 @@ class NewProjectDialog(QDialog):
         # Image directory
         image_layout = QHBoxLayout()
         self.image_dir_edit = QLineEdit()
-        self.image_dir_edit.setPlaceholderText("Select directory containing DNG files...")
+        self.image_dir_edit.setPlaceholderText("Select directory containing drone photos...")
         image_layout.addWidget(self.image_dir_edit)
         
         browse_images_btn = QPushButton("Browse...")
@@ -102,13 +102,14 @@ class NewProjectDialog(QDialog):
             self.image_dir_edit.setText(directory)
             
             # Count DNG files and show info
-            dng_files = list(Path(directory).glob("*.dng")) + list(Path(directory).glob("*.DNG"))
-            if dng_files:
-                QMessageBox.information(self, "Images Found", 
-                                      f"Found {len(dng_files)} DNG files in the selected directory.")
+            from photo_files import find_photos
+            photos = find_photos(directory)
+            if photos:
+                QMessageBox.information(self, "Images Found",
+                                      f"Found {len(photos)} photos in the selected directory.")
             else:
-                QMessageBox.warning(self, "No Images", 
-                                  "No DNG files found in the selected directory.")
+                QMessageBox.warning(self, "No Images",
+                                  "No drone photos found in the selected directory.")
     
     def validate_input(self):
         """Validate user input"""

@@ -104,12 +104,14 @@ class MetadataExtractionTab(QWidget):
         layout = QVBoxLayout(self)
         
         # Header
-        header_label = QLabel("Metadata Extraction")
+        header_label = QLabel("Photos")
         header_label.setFont(QFont("Arial", 16, QFont.Bold))
         layout.addWidget(header_label)
         
         # Description
-        desc_label = QLabel("Extract GPS coordinates, camera parameters, and flight data from DJI drone DNG files")
+        desc_label = QLabel("Extract GPS, height and camera data from drone photos. "
+                            "JPG, DNG and other RAW files are accepted, in any folder layout. "
+                            "The Build tab uses this table to place every photo.")
         desc_label.setWordWrap(True)
         layout.addWidget(desc_label)
         
@@ -231,8 +233,9 @@ class MetadataExtractionTab(QWidget):
             project_image_dir = self.main_window.project_tab.get_image_directory()
             if project_image_dir and Path(project_image_dir).exists():
                 self.image_dir_edit.setText(project_image_dir)
-                dng_files = list(Path(project_image_dir).glob("*.dng")) + list(Path(project_image_dir).glob("*.DNG"))
-                self.log_message.emit(f"Using project image directory with {len(dng_files)} DNG files")
+                from photo_files import find_photos
+                photos = find_photos(project_image_dir)
+                self.log_message.emit(f"Using project image directory with {len(photos)} photos")
                 return
         
         # Fallback to browse dialog
@@ -243,8 +246,9 @@ class MetadataExtractionTab(QWidget):
             self.image_dir_edit.setText(directory)
             
             # Count DNG files
-            dng_files = list(Path(directory).glob("*.dng")) + list(Path(directory).glob("*.DNG"))
-            self.log_message.emit(f"Selected directory with {len(dng_files)} DNG files")
+            from photo_files import find_photos
+            photos = find_photos(directory)
+            self.log_message.emit(f"Selected directory with {len(photos)} photos")
     
     def browse_output_csv(self):
         """Browse for output CSV file"""

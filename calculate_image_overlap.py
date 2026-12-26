@@ -7,6 +7,7 @@ Analyzes image spacing and camera parameters to determine overlap percentages
 import pandas as pd
 import numpy as np
 from math import radians, cos, sin, asin, sqrt, atan2, degrees
+import matplotlib_config  # noqa: F401
 import matplotlib.pyplot as plt
 from pathlib import Path
 
@@ -26,10 +27,10 @@ class ImageOverlapCalculator:
         self.df = None
         self.camera_params = {
             'focal_length_mm': 6.72,  # DJI Mini 4 Pro
-            'sensor_width_mm': 9.6,   # 1/1.3" sensor
-            'sensor_height_mm': 7.2,
+            'sensor_width_mm': 9.7,   # 1/1.3" sensor
+            'sensor_height_mm': 9.7 * 2268 / 4032,  # part of the sensor used at 16:9
             'image_width_px': 4032,
-            'image_height_px': 3024
+            'image_height_px': 2268   # this survey was shot 16:9, not 4:3
         }
         
     def load_data(self):
@@ -49,10 +50,14 @@ class ImageOverlapCalculator:
             self.df = self.df[self.df['nadir_image'] == True].copy()
             print(f"Filtered to {len(self.df)} nadir images")
         
-        # Calculate altitude AGL if needed
-        if 'altitude' in self.df.columns:
-            ground_elevation = self.df['altitude'].min()
-            self.df['altitude_agl'] = self.df['altitude'] - ground_elevation
+        # Height above the takeoff point, as recorded by the drone. The lowest camera
+        # altitude is not ground level, so it is only used when nothing better exists.
+        if 'relative_altitude' in self.df.columns and self.df['relative_altitude'].notna().any():
+            self.df['altitude_agl'] = self.df['relative_altitude']
+        elif 'altitude_agl' not in self.df.columns and 'altitude' in self.df.columns:
+            print("Warning: no relative altitude; heights are measured from the lowest photo")
+            self.df['altitude_agl'] = self.df['altitude'] - self.df['altitude'].min()
+        if 'altitude_agl' in self.df.columns:
             avg_altitude = self.df['altitude_agl'].mean()
             print(f"Average flight height: {avg_altitude:.1f}m AGL")
         
@@ -245,12 +250,12 @@ class ImageOverlapCalculator:
         ax2 = axes[0, 1]
         if forward_overlaps and side_overlaps:
             ax2.boxplot([forward_overlaps, side_overlaps], 
-                       labels=['Forward Overlap', 'Side Overlap'])
+                       tick_labels=['Forward Overlap', 'Side Overlap'])
             ax2.set_ylabel('Overlap Percentage (%)')
             ax2.set_title('Forward vs Side Overlap Comparison')
             ax2.grid(True, alpha=0.3)
         elif forward_overlaps:
-            ax2.boxplot([forward_overlaps], labels=['Forward Overlap'])
+            ax2.boxplot([forward_overlaps], tick_labels=['Forward Overlap'])
             ax2.set_ylabel('Overlap Percentage (%)')
             ax2.set_title('Forward Overlap Distribution')
             ax2.grid(True, alpha=0.3)

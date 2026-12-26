@@ -180,8 +180,7 @@ class ProjectManagerTab(QWidget):
             project_path.mkdir(parents=True, exist_ok=True)
             
             # Create project structure
-            subdirs = ['metadata', 'feature_matching', 'bundle_adjustment', 
-                      'dense_reconstruction', 'flight_analysis', 'outputs']
+            subdirs = ['metadata', 'flight_analysis', 'outputs']
             for subdir in subdirs:
                 (project_path / subdir).mkdir(exist_ok=True)
             
@@ -194,15 +193,13 @@ class ProjectManagerTab(QWidget):
                 'last_modified': datetime.now().isoformat(),
                 'processing_status': {
                     'metadata_extracted': False,
-                    'features_matched': False,
-                    'bundle_adjusted': False,
-                    'dense_reconstructed': False,
-                    'flight_analyzed': False
+                    'flight_analyzed': False,
+                    'reconstructed': False
                 },
                 'settings': {
-                    'image_scale': 0.5,
-                    'feature_algorithm': 'SIFT',
-                    'max_features': 2000
+                    'quality': 'high',
+                    'dem_cm': 10,
+                    'ortho_cm': 5
                 }
             }
             

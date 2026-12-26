@@ -412,7 +412,7 @@ class DroneMetadataExtractor:
             df.loc[len(df)-1, 'flight_heading'] = df.loc[len(df)-2, 'flight_heading']
         
         # Fill any remaining NaN values with interpolation or forward fill
-        df['flight_heading'] = df['flight_heading'].fillna(method='ffill').fillna(method='bfill')
+        df['flight_heading'] = df['flight_heading'].ffill().bfill()
         
         print(f"Calculated flight heading for {(~df['flight_heading'].isna()).sum()} images")
         if not df['flight_heading'].isna().all():
@@ -517,6 +517,34 @@ class DroneMetadataExtractor:
             print(f"UTM conversion error: {e}")
             return None, None, None, None
     
+    @staticmethod
+    def _full_image_size(image_path):
+        """
+        Return the (width, height) of the full photo in pixels
+        
+        A DNG's first image is a small thumbnail (160x90 on the Mini 4 Pro), and that is
+        what PIL and the basic EXIF tags report, so DNG sizes are read with rawpy.
+        """
+        from photo_files import RAW_SUFFIXES
+        if Path(image_path).suffix.lower() in RAW_SUFFIXES:
+            with rawpy.imread(str(image_path)) as raw:
+                return raw.sizes.width, raw.sizes.height
+        with Image.open(image_path) as img:
+            return img.size
+    
+    def _set_image_geometry(self, metadata, width, height):
+        """Fill in every field that depends on the photo's pixel size"""
+        metadata['image_width'] = width
+        metadata['image_height'] = height
+        metadata['principal_point_x'] = width / 2.0
+        metadata['principal_point_y'] = height / 2.0
+        if metadata.get('focal_length_mm'):
+            # Pixels are square. 16:9 photos crop the sensor's height, so the sensor
+            # height cannot be used for a separate vertical focal length.
+            focal_px = metadata['focal_length_mm'] / self.sensor_width_mm * width
+            metadata['focal_length_px_x'] = focal_px
+            metadata['focal_length_px_y'] = focal_px
+    
     def process_single_image(self, image_path):
         """
         Process a single DNG image and extract all relevant metadata (optimized version)
@@ -548,11 +576,10 @@ class DroneMetadataExtractor:
         
         # Get image dimensions
         try:
-            with Image.open(image_path) as img:
-                image_width, image_height = img.size
+            image_width, image_height = self._full_image_size(image_path)
         except Exception as e:
             print(f"Error reading image dimensions from {filename}: {e}")
-            image_width = image_height = None
+            return None
         
         gps_data = self.extract_gps_info(exif_data)
         camera_params = self.extract_camera_parameters(exif_data, image_width, image_height)
@@ -567,8 +594,6 @@ class DroneMetadataExtractor:
             **drone_data,
             'iso': None,
             'shutter_speed': None,
-            'image_width': None,
-            'image_height': None,
             'datetime': None,
             'camera_make': None,
             'camera_model': None,
@@ -577,14 +602,14 @@ class DroneMetadataExtractor:
         
         try:
             # Try exifread first for DNG files (more reliable)
-            if EXIFREAD_AVAILABLE and str(image_path).lower().endswith('.dng'):
-                return self._extract_with_exifread(image_path, metadata)
+            if EXIFREAD_AVAILABLE:
+                metadata = self._extract_with_exifread(image_path, metadata)
+                metadata.update({k: v for k, v in drone_data.items() if v is not None})
+                self._set_image_geometry(metadata, image_width, image_height)
+                return metadata
             
             # Use PIL for faster EXIF extraction
             with Image.open(image_path) as img:
-                # Get basic dimensions quickly
-                metadata['image_width'] = img.width
-                metadata['image_height'] = img.height
                 
                 # Extract EXIF data efficiently (handle DNG files properly)
                 try:
@@ -696,6 +721,8 @@ class DroneMetadataExtractor:
                 # Date/time
                 if 'DateTime' in readable_exif:
                     metadata['datetime'] = readable_exif['DateTime']
+                
+                self._set_image_geometry(metadata, image_width, image_height)
             
         except Exception as e:
             metadata['error'] = str(e)
@@ -780,17 +807,6 @@ class DroneMetadataExtractor:
             elif 'Image DateTime' in tags:
                 metadata['datetime'] = str(tags['Image DateTime'])
             
-            # Image dimensions
-            if 'EXIF ExifImageWidth' in tags:
-                metadata['image_width'] = int(tags['EXIF ExifImageWidth'].values[0])
-            elif 'Image ImageWidth' in tags:
-                metadata['image_width'] = int(tags['Image ImageWidth'].values[0])
-            
-            if 'EXIF ExifImageLength' in tags:
-                metadata['image_height'] = int(tags['EXIF ExifImageLength'].values[0])
-            elif 'Image ImageLength' in tags:
-                metadata['image_height'] = int(tags['Image ImageLength'].values[0])
-                
         except Exception as e:
             metadata['error'] = str(e)
         
@@ -838,17 +854,18 @@ class DroneMetadataExtractor:
         --------
         pd.DataFrame : Complete metadata for all images
         """
+        from photo_files import find_photos
+
         start_time = time.time()
-        print(f"Processing DNG files in: {self.image_dir}")
+        print(f"Processing photos in: {self.image_dir}")
         
-        # Find all DNG files
-        dng_files = list(self.image_dir.glob("*.dng")) + list(self.image_dir.glob("*.DNG"))
+        dng_files = find_photos(self.image_dir)
         
         if not dng_files:
-            print("No DNG files found in directory!")
+            print("No photo files found in directory!")
             return pd.DataFrame()
         
-        print(f"Found {len(dng_files)} DNG files")
+        print(f"Found {len(dng_files)} photos")
         print(f"Using {self.max_workers} parallel workers for processing")
         
         # Process images in parallel
@@ -866,6 +883,8 @@ class DroneMetadataExtractor:
             for future in future_to_file:
                 try:
                     metadata = future.result()
+                    if metadata is None:  # already reported by process_single_image
+                        continue
                     metadata_results.append(metadata)
                     completed_count += 1
                     
@@ -892,6 +911,7 @@ class DroneMetadataExtractor:
             # Fallback: calculate from GPS altitude if XMP relative altitude not available
             ground_elevation = df['altitude'].min()
             df['altitude_agl'] = df['altitude'] - ground_elevation
+            df['relative_altitude'] = df['altitude_agl']
             print(f"Calculated AGL from GPS altitude (fallback)")
             print(f"Ground elevation reference: {ground_elevation:.1f}m MSL")
             print(f"Relative altitude range: {df['altitude_agl'].min():.1f}m to {df['altitude_agl'].max():.1f}m AGL")
@@ -922,16 +942,17 @@ class DroneMetadataExtractor:
         --------
         pd.DataFrame : Complete metadata for all images
         """
-        print(f"Processing DNG files in: {self.image_dir}")
+        from photo_files import find_photos
+
+        print(f"Processing photos in: {self.image_dir}")
         
-        # Find all DNG files
-        dng_files = list(self.image_dir.glob("*.dng")) + list(self.image_dir.glob("*.DNG"))
+        dng_files = find_photos(self.image_dir)
         
         if not dng_files:
-            print("No DNG files found in directory!")
+            print("No photo files found in directory!")
             return pd.DataFrame()
         
-        print(f"Found {len(dng_files)} DNG files")
+        print(f"Found {len(dng_files)} photos")
         
         # Process each image
         for i, image_path in enumerate(dng_files, 1):
