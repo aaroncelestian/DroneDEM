@@ -407,6 +407,16 @@ class ProjectManagerTab(QWidget):
     def get_project_config(self):
         """Get the current project configuration"""
         return self.project_config.copy() if self.project_config else {}
+
+    def set_run_folder(self, folder):
+        """Remember the reconstruction run that belongs to this project."""
+        if not self.project_config:
+            return
+        folder = str(folder)
+        if self.project_config.get("run_folder") == folder:
+            return
+        self.project_config["run_folder"] = folder
+        self.save_project()
     
     def get_image_directory(self):
         """Get the current project's image directory"""

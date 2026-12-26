@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QLineEdit, QLis
 sys.path.append(str(Path(__file__).parent.parent))
 import reconstruction_runner as runner
 from channel_relief import build_relief
-from gui_support import existing_run
+from gui_support import existing_run, run_slug
 
 
 class ReliefWorker(QThread):
@@ -48,7 +48,6 @@ class MapsTab(QWidget):
         self.worker = None
         self.maps = []
         self.init_ui()
-        self.load_default_run()
 
     def init_ui(self):
         layout = QVBoxLayout(self)
@@ -57,7 +56,7 @@ class MapsTab(QWidget):
         layout.addWidget(header)
         description = QLabel(
             "Review the maps from a finished run. Relief maps remove the broad slope so "
-            "channels, pits and spoil stand out. Use the bare-ground relief for landforms.")
+            "small landforms stand out. Use the bare-ground relief for terrain shape.")
         description.setWordWrap(True)
         layout.addWidget(description)
 
@@ -110,21 +109,55 @@ class MapsTab(QWidget):
             self.run_edit.setText(path)
             self.reload_maps()
 
-    def load_default_run(self):
-        found = existing_run(runner.RUNS_DIR)
-        if found:
-            self.run_edit.setText(str(found))
-            self.reload_maps()
+    def clear_maps(self):
+        self.run_edit.clear()
+        self.preview.clear()
+        self.preview.setText("Maps appear here")
+        self.reload_maps()
 
-    def load_project_settings(self):
+    def project_run(self):
+        """Find the finished run that belongs to the open project."""
+        if not (self.main_window and hasattr(self.main_window, "project_tab")):
+            return None
+        tab = self.main_window.project_tab
+        config = tab.get_project_config()
+        project_path = tab.get_current_project_path()
+        candidates = []
+        saved = config.get("run_folder")
+        if saved:
+            candidates.append(Path(saved).expanduser())
+        if project_path and self.main_window.settings:
+            remembered = self.main_window.settings.value(f"last_run/{project_path}")
+            if remembered:
+                candidates.append(Path(str(remembered)).expanduser())
+        name = config.get("name")
+        named = existing_run(runner.RUNS_DIR, name)
+        if named:
+            candidates.append(named)
+        if project_path:
+            candidates.append(Path(project_path))
+            candidates.append(runner.RUNS_DIR / run_slug(Path(project_path).name))
+        for folder in candidates:
+            if folder.is_dir() and runner.product_maps(folder):
+                return folder
+        return None
+
+    def remember_run(self, folder):
         if not (self.main_window and hasattr(self.main_window, "project_tab")):
             return
-        config = self.main_window.project_tab.get_project_config()
-        name = config.get("name")
-        found = existing_run(runner.RUNS_DIR, name)
+        project_path = self.main_window.project_tab.get_current_project_path()
+        if not project_path:
+            return
+        self.main_window.settings.setValue(f"last_run/{project_path}", str(folder))
+        self.main_window.project_tab.set_run_folder(folder)
+
+    def load_project_settings(self):
+        found = self.project_run()
         if found:
             self.run_edit.setText(str(found))
             self.reload_maps()
+        else:
+            self.clear_maps()
 
     def show_run(self, project):
         self.run_edit.setText(str(project))
@@ -145,6 +178,7 @@ class MapsTab(QWidget):
         if ready:
             self.status_label.setText(f"{len(self.maps)} maps in {folder}")
             self.map_list.setCurrentRow(0)
+            self.remember_run(folder)
         elif folder.is_dir():
             self.preview.setText("No maps yet. Build the DEM, or open a finished run.")
             self.status_label.setText(f"No preview maps in {folder}")

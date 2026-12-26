@@ -264,3 +264,7 @@ products/
 sfm/
 dense/
 metadata/
+
+# Built installers
+dist/
+*.dmg

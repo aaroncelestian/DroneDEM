@@ -38,9 +38,46 @@ from reference_terrain import TerrainError, fetch_terrain as download_terrain
 from reference_terrain import sample_height
 
 HERE = Path(__file__).resolve().parent
-OPENMVS_BIN = HERE / ".openmvs" / "bin"
 RUNS_DIR = Path.home() / "DroneDEM_runs"
 DEFAULT_METADATA = HERE / "image_metadata_with_xmp_corrected.csv"
+
+
+def app_support_dir() -> Path:
+    """Writable folder for saved cameras and other user settings."""
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "DroneDEM"
+    if os.name == "nt":
+        return Path(os.environ.get("APPDATA", Path.home())) / "DroneDEM"
+    return Path.home() / ".dronedem"
+
+
+def openmvs_tool_name(name: str) -> str:
+    return f"{name}.exe" if os.name == "nt" else name
+
+
+def find_openmvs_bin() -> Path:
+    """Locate the OpenMVS programs from the install layout or PATH."""
+    candidates = []
+    env = os.environ.get("DRONEDEM_OPENMVS")
+    if env:
+        candidates.append(Path(env))
+    candidates.extend([
+        HERE / ".openmvs" / "bin",
+        HERE / "openmvs" / "bin",
+        HERE.parent / "openmvs" / "bin",
+        HERE.parent / ".openmvs" / "bin",
+        app_support_dir() / "openmvs" / "bin",
+    ])
+    which = shutil.which(openmvs_tool_name("DensifyPointCloud"))
+    if which:
+        candidates.append(Path(which).parent)
+    for folder in candidates:
+        if (folder / openmvs_tool_name("DensifyPointCloud")).exists():
+            return folder
+    return HERE / ".openmvs" / "bin"
+
+
+OPENMVS_BIN = find_openmvs_bin()
 
 DEFAULT_OPTIONS = {"quality": "high", "dem_cm": 10, "ortho_cm": 5}
 # How many times OpenMVS halves the photos before matching them densely
@@ -51,7 +88,8 @@ QUALITY_LEVELS = {"low": 3, "medium": 2, "high": 1, "ultra": 0}
 # the USGS height. k2 minimises the pixel error; k1 is the value that leaves no dome against
 # USGS terrain in the pilot block. The photos cannot settle these by themselves.
 KNOWN_LENSES = {("FC8482", 4032, 2268): [2894.0, 2894.0, 2016.0, 1134.0, 0.0936, -0.095, 0.0, 0.0]}
-USER_CAMERAS = HERE / "user_cameras.json"
+USER_CAMERAS = app_support_dir() / "user_cameras.json"
+LEGACY_USER_CAMERAS = HERE / "user_cameras.json"
 CAMERA_PRESETS = {
     "Estimate from photos": {"mode": "estimate"},
     "DJI Mini 4 Pro": {
@@ -101,7 +139,6 @@ PRODUCT_MAPS = (
     ("Photo placement", "products/photo_placement.png"),
     ("Relief overview", "products/fullres/channel_relief_overview.png"),
     ("Bare-ground relief", "products/bare_ground/channel_relief_overview.png"),
-    ("Shoreline profiles", "products/topo_transects.png"),
 )
 
 
@@ -175,10 +212,19 @@ def lens_from_camera(camera: dict, width: int, height: int) -> Optional[list]:
             float(camera.get("p1", 0.0)), float(camera.get("p2", 0.0))]
 
 
+def _user_camera_file() -> Path:
+    if USER_CAMERAS.exists():
+        return USER_CAMERAS
+    if LEGACY_USER_CAMERAS.exists():
+        return LEGACY_USER_CAMERAS
+    return USER_CAMERAS
+
+
 def load_user_cameras() -> dict:
     cameras = dict(CAMERA_PRESETS)
-    if USER_CAMERAS.exists():
-        cameras.update(json.loads(USER_CAMERAS.read_text()))
+    path = _user_camera_file()
+    if path.exists():
+        cameras.update(json.loads(path.read_text()))
     return cameras
 
 
@@ -187,9 +233,11 @@ def save_user_camera(name: str, camera: dict) -> None:
     if not name or name in CAMERA_PRESETS:
         raise ReconstructionError("Choose a new name for this camera.")
     cameras = {}
-    if USER_CAMERAS.exists():
-        cameras = json.loads(USER_CAMERAS.read_text())
+    path = _user_camera_file()
+    if path.exists():
+        cameras = json.loads(path.read_text())
     cameras[name] = camera
+    USER_CAMERAS.parent.mkdir(parents=True, exist_ok=True)
     USER_CAMERAS.write_text(json.dumps(cameras, indent=1))
 
 
@@ -498,11 +546,13 @@ def engine_status() -> dict:
     if find_spec("pycolmap") is None:
         raise ReconstructionError("COLMAP is not installed in this Python. Run: "
                                   "pip install -r requirements.txt")
+    openmvs = find_openmvs_bin()
     for tool in ("InterfaceCOLMAP", "DensifyPointCloud"):
-        if not (OPENMVS_BIN / tool).exists():
-            raise ReconstructionError(f"OpenMVS is not installed ({OPENMVS_BIN / tool} is "
+        path = openmvs / openmvs_tool_name(tool)
+        if not path.exists():
+            raise ReconstructionError(f"OpenMVS is not installed ({path} is "
                                       "missing). See Installation in README.md.")
-    return {"openmvs": str(OPENMVS_BIN), "cpus": os.cpu_count()}
+    return {"openmvs": str(openmvs), "cpus": os.cpu_count()}
 
 
 def _stream(command, log_path: Path, on_line, should_stop) -> None:
@@ -601,7 +651,8 @@ def run_reconstruction(project: Path, options: Optional[dict] = None, log: Log =
     def point_cloud():
         shutil.rmtree(dense, ignore_errors=True)
         dense.mkdir()
-        _stream([OPENMVS_BIN / "InterfaceCOLMAP", "-w", dense, "-i", project / "undistorted",
+        openmvs = find_openmvs_bin()
+        _stream([openmvs / openmvs_tool_name("InterfaceCOLMAP"), "-w", dense, "-i", project / "undistorted",
                  "-o", dense / "scene.mvs", "--image-folder",
                  project / "undistorted" / "images"], log_path, lambda t: None, should_stop)
 
@@ -612,7 +663,7 @@ def run_reconstruction(project: Path, options: Optional[dict] = None, log: Log =
                              "Fused": (74, 80)}[done[1]]
                 progress(low + int((high - low) * float(done[2]) / 100),
                          f"OpenMVS: {done[1].lower()} depth maps {done[2]}%")
-        _stream([OPENMVS_BIN / "DensifyPointCloud", "-w", dense, "-i", dense / "scene.mvs",
+        _stream([openmvs / openmvs_tool_name("DensifyPointCloud"), "-w", dense, "-i", dense / "scene.mvs",
                  "-o", dense / "scene_dense.mvs", "--resolution-level",
                  QUALITY_LEVELS[options["quality"]]], log_path, line, should_stop)
         for depth_map in dense.glob("*.dmap"):

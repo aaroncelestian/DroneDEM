@@ -21,25 +21,37 @@ A comprehensive PySide6 GUI application for processing drone imagery into Digita
 
 ## Installation
 
-### Prerequisites
+### Standalone installer
 
-- Python 3.10 or higher
-- conda, to install OpenMVS
-- An internet connection, for reference terrain
+The standalone installer does not need Python or conda already installed.
 
-### Setup
+1. Build the installer on the computer that will package the app:
 
-1. Clone or download the DroneDEM suite
-2. Navigate to the project directory
-3. Run the installer:
+```bash
+python3 packaging/build_installer.py
+```
+
+2. Open `dist/DroneDEM-1.1.0-macOS-arm64.dmg` on Apple Silicon, or the matching disk image for the Mac you built on.
+3. Double-click **Install DroneDEM**.
+4. When it finishes, open **DroneDEM** from your Applications folder.
+
+The installer downloads a private Python, the Python packages, and OpenMVS, then writes `~/Applications/DroneDEM.app`.
+
+On Windows, run `packaging/build_installer.py`, then start `Install DroneDEM.bat` from `dist/windows-x64`.
+
+### Developer setup
+
+From a source checkout with Python 3.10 or newer:
 
 ```bash
 python3 install.py
 ```
 
-The installer creates `.venv`, installs the Python packages, installs OpenMVS with conda, and writes a launcher.
+This creates `.venv`, installs the Python packages, downloads OpenMVS, and writes a launcher.
 
 ### Running the Application
+
+Open `~/Applications/DroneDEM.app`, or from a source checkout:
 
 ```bash
 ./DroneDEM.command

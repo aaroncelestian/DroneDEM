@@ -7,6 +7,24 @@ A comprehensive GUI workflow for drone photogrammetry and DEM generation
 import sys
 import os
 from pathlib import Path
+
+
+def _reexec_project_venv():
+    """Use the project environment when the GUI is started with another Python."""
+    if os.name == "nt":
+        venv_python = Path(__file__).resolve().parent / ".venv" / "Scripts" / "python.exe"
+    else:
+        venv_python = Path(__file__).resolve().parent / ".venv" / "bin" / "python"
+    if not venv_python.exists():
+        return
+    venv_root = Path(__file__).resolve().parent / ".venv"
+    if Path(sys.prefix).resolve() == venv_root.resolve():
+        return
+    os.execv(str(venv_python), [str(venv_python), *sys.argv])
+
+
+_reexec_project_venv()
+
 from PySide6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QVBoxLayout, 
                                QHBoxLayout, QWidget, QLabel, QProgressBar, QTextEdit,
                                QMenuBar, QStatusBar, QSplitter, QFrame)

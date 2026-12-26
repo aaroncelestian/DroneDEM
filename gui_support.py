@@ -42,19 +42,11 @@ class KeepAwake:
 
 
 def existing_run(runs_dir: Path, preferred: str | None = None) -> Path | None:
-    """Pick a finished run folder: the preferred name, then 'full', then the newest."""
+    """Return the finished run for this project name, if it exists."""
+    if not preferred:
+        return None
     runs_dir = Path(runs_dir).expanduser()
-    if not runs_dir.is_dir():
-        return None
-    candidates = []
-    if preferred:
-        candidates.append(runs_dir / preferred)
-    candidates.append(runs_dir / "full")
-    for path in candidates:
-        if (path / "results").is_dir() or (path / "check.json").exists():
-            return path
-    finished = [p for p in runs_dir.iterdir()
-                if p.is_dir() and ((p / "results").is_dir() or (p / "check.json").exists())]
-    if not finished:
-        return None
-    return max(finished, key=lambda p: p.stat().st_mtime)
+    path = runs_dir / run_slug(preferred)
+    if path.is_dir() and ((path / "results").is_dir() or (path / "check.json").exists()):
+        return path
+    return None
