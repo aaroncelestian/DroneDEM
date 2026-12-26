@@ -9,9 +9,10 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox,
-                               QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar,
-                               QPushButton, QSpinBox, QTextEdit, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGridLayout,
+                               QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
+                               QMessageBox, QProgressBar, QPushButton, QSpinBox, QTextEdit,
+                               QVBoxLayout, QWidget)
 
 sys.path.append(str(Path(__file__).parent.parent))
 import reconstruction_runner as runner
@@ -26,12 +27,13 @@ class ReconstructionWorker(QThread):
     processing_completed = Signal(str, dict)  # project folder, check results
     processing_failed = Signal(str)
 
-    def __init__(self, metadata_csv, selection, project, options):
+    def __init__(self, metadata_csv, selection, project, options, camera=None):
         super().__init__()
         self.metadata_csv = metadata_csv
         self.selection = selection
         self.project = Path(project)
         self.options = options
+        self.camera = camera
         self.should_stop = False
 
     def stop(self):
@@ -49,7 +51,8 @@ class ReconstructionWorker(QThread):
                 photos, self.project, survey, log=self.log_message.emit,
                 should_stop=lambda: self.should_stop,
                 progress=lambda done, total: self.progress_updated.emit(
-                    int(10 * done / total), f"Preparing photos {done}/{total}"))
+                    int(10 * done / total), f"Preparing photos {done}/{total}"),
+                camera=self.camera)
             runner.run_reconstruction(
                 self.project, self.options, log=self.log_message.emit,
                 progress=lambda value, stage: self.progress_updated.emit(
@@ -147,6 +150,35 @@ class ReconstructionTab(QWidget):
         grid.addWidget(self.nadir_check, 3, 0, 1, 4)
         layout.addWidget(settings)
 
+        camera = QGroupBox("Camera")
+        grid = QGridLayout(camera)
+        self.camera_combo = QComboBox()
+        self.camera_combo.currentTextChanged.connect(self.apply_camera_preset)
+        self.sensor_spin = self._dspin(1.0, 70.0, 9.7, 2)
+        self.focal_spin = self._dspin(0.1, 400.0, 6.72, 2)
+        self.k1_spin = self._dspin(-2.0, 2.0, 0.0, 4)
+        self.k2_spin = self._dspin(-2.0, 2.0, 0.0, 4)
+        self.p1_spin = self._dspin(-1.0, 1.0, 0.0, 4)
+        self.p2_spin = self._dspin(-1.0, 1.0, 0.0, 4)
+        self.hold_camera = QCheckBox("Keep these camera values fixed while solving")
+        self.hold_camera.setChecked(True)
+        self.hold_camera.setToolTip(
+            "On flat ground, letting the solver change focal length or distortion can dome the surface.")
+        save_camera = QPushButton("Save camera...")
+        save_camera.clicked.connect(self.save_camera)
+        fields = [("Camera:", self.camera_combo),
+                  ("Sensor width (mm):", self.sensor_spin),
+                  ("Focal length (mm):", self.focal_spin),
+                  ("k1:", self.k1_spin), ("k2:", self.k2_spin),
+                  ("p1:", self.p1_spin), ("p2:", self.p2_spin)]
+        for index, (label, widget) in enumerate(fields):
+            grid.addWidget(QLabel(label), index // 2, (index % 2) * 2)
+            grid.addWidget(widget, index // 2, (index % 2) * 2 + 1)
+        grid.addWidget(self.hold_camera, 4, 0, 1, 3)
+        grid.addWidget(save_camera, 4, 3)
+        layout.addWidget(camera)
+        self.reload_cameras()
+
         controls = QHBoxLayout()
         self.start_btn = QPushButton("Build DEM and Orthomosaic")
         self.start_btn.clicked.connect(self.start_processing)
@@ -182,6 +214,77 @@ class ReconstructionTab(QWidget):
         spin.setRange(low, high)
         spin.setValue(value)
         return spin
+
+    @staticmethod
+    def _dspin(low, high, value, decimals):
+        spin = QDoubleSpinBox()
+        spin.setRange(low, high)
+        spin.setDecimals(decimals)
+        spin.setSingleStep(0.01 if decimals > 2 else 0.1)
+        spin.setValue(value)
+        return spin
+
+    def reload_cameras(self):
+        current = self.camera_combo.currentText()
+        self.camera_combo.blockSignals(True)
+        self.camera_combo.clear()
+        self.camera_combo.addItems(list(runner.load_user_cameras()))
+        self.camera_combo.addItem("Custom")
+        index = self.camera_combo.findText(current)
+        self.camera_combo.setCurrentIndex(index if index >= 0 else 0)
+        self.camera_combo.blockSignals(False)
+        self.apply_camera_preset(self.camera_combo.currentText())
+
+    def apply_camera_preset(self, name):
+        cameras = runner.load_user_cameras()
+        camera = cameras.get(name, {"mode": "custom"})
+        custom = name != "Estimate from photos"
+        for widget in (self.sensor_spin, self.focal_spin, self.k1_spin, self.k2_spin,
+                       self.p1_spin, self.p2_spin, self.hold_camera):
+            widget.setEnabled(custom)
+        if name == "Estimate from photos":
+            return
+        if camera.get("sensor_width_mm"):
+            self.sensor_spin.setValue(float(camera["sensor_width_mm"]))
+        if camera.get("focal_length_mm"):
+            self.focal_spin.setValue(float(camera["focal_length_mm"]))
+        for key, widget in (("k1", self.k1_spin), ("k2", self.k2_spin),
+                            ("p1", self.p1_spin), ("p2", self.p2_spin)):
+            if key in camera:
+                widget.setValue(float(camera[key]))
+        self.hold_camera.setChecked(camera.get("mode", "fixed") != "refine")
+
+    def current_camera(self):
+        name = self.camera_combo.currentText()
+        if name == "Estimate from photos":
+            return {"name": name, "mode": "estimate"}
+        preset = runner.load_user_cameras().get(name, {})
+        camera = {
+            "name": name,
+            "mode": "fixed" if self.hold_camera.isChecked() else "refine",
+            "sensor_width_mm": self.sensor_spin.value(),
+            "focal_length_mm": self.focal_spin.value(),
+            "k1": self.k1_spin.value(), "k2": self.k2_spin.value(),
+            "p1": self.p1_spin.value(), "p2": self.p2_spin.value(),
+        }
+        if (name == "DJI Mini 4 Pro" and preset.get("lens")
+                and abs(self.sensor_spin.value() - 9.7) < 1e-6
+                and abs(self.focal_spin.value() - 6.72) < 1e-6):
+            camera.update({k: preset[k] for k in ("lens", "image_width", "image_height") if k in preset})
+        return camera
+
+    def save_camera(self):
+        name, ok = QInputDialog.getText(self, "Save camera", "Camera name:")
+        if not ok:
+            return
+        try:
+            runner.save_user_camera(name, self.current_camera())
+        except runner.ReconstructionError as error:
+            QMessageBox.warning(self, "Camera", str(error))
+            return
+        self.reload_cameras()
+        self.camera_combo.setCurrentText(name.strip())
+        self.log_message.emit(f"Saved camera {name.strip()}")
 
     def browse_metadata(self):
         path, _ = QFileDialog.getOpenFileName(self, "Select Metadata CSV", "",
@@ -250,7 +353,7 @@ class ReconstructionTab(QWidget):
                    "dem_cm": self.dem_spin.value(), "ortho_cm": self.ortho_spin.value()}
 
         self.worker = ReconstructionWorker(
-            metadata, selection, self.project_folder(), options)
+            metadata, selection, self.project_folder(), options, camera=self.current_camera())
         self.worker.progress_updated.connect(self.on_progress)
         self.worker.log_message.connect(self.log_message.emit)
         self.worker.processing_completed.connect(self.on_completed)

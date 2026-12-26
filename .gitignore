@@ -181,3 +181,17 @@ cython_debug/
 .cursorindexingignore
 # Local OpenMVS environment
 .openmvs/
+user_cameras.json
+DroneDEM.command
+DroneDEM.bat
+
+# Site documents and photos stay out of git
+DOCS/
+*.png
+*.jpg
+*.jpeg
+*.tif
+*.tiff
+*.dng
+*.DNG
+*.pdf

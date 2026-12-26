@@ -51,6 +51,16 @@ QUALITY_LEVELS = {"low": 3, "medium": 2, "high": 1, "ultra": 0}
 # the USGS height. k2 minimises the pixel error; k1 is the value that leaves no dome against
 # USGS terrain in the pilot block. The photos cannot settle these by themselves.
 KNOWN_LENSES = {("FC8482", 4032, 2268): [2894.0, 2894.0, 2016.0, 1134.0, 0.0936, -0.095, 0.0, 0.0]}
+USER_CAMERAS = HERE / "user_cameras.json"
+CAMERA_PRESETS = {
+    "Estimate from photos": {"mode": "estimate"},
+    "DJI Mini 4 Pro": {
+        "mode": "fixed", "sensor_width_mm": 9.7, "focal_length_mm": 6.72,
+        "k1": 0.0936, "k2": -0.095, "p1": 0.0, "p2": 0.0,
+        "image_width": 4032, "image_height": 2268,
+        "lens": KNOWN_LENSES[("FC8482", 4032, 2268)],
+    },
+}
 
 USGS_URL = ("https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/"
             "ImageServer/exportImage")
@@ -148,6 +158,41 @@ def check_summary(result: dict) -> str:
 # Photo selection and project setup
 # --------------------------------------------------------------------------
 
+def lens_from_camera(camera: dict, width: int, height: int) -> Optional[list]:
+    """Turn user camera settings into COLMAP OPENCV parameters."""
+    if not camera or camera.get("mode") == "estimate":
+        return None
+    if camera.get("lens") and camera.get("image_width") == width and camera.get("image_height") == height:
+        return list(camera["lens"])
+    focal_mm = float(camera["focal_length_mm"])
+    sensor_width = float(camera["sensor_width_mm"])
+    if focal_mm <= 0 or sensor_width <= 0:
+        raise ReconstructionError("Camera focal length and sensor width must be greater than zero.")
+    fx = focal_mm / sensor_width * width
+    cx = width / 2 + float(camera.get("cx_offset", 0.0))
+    cy = height / 2 + float(camera.get("cy_offset", 0.0))
+    return [fx, fx, cx, cy, float(camera.get("k1", 0.0)), float(camera.get("k2", 0.0)),
+            float(camera.get("p1", 0.0)), float(camera.get("p2", 0.0))]
+
+
+def load_user_cameras() -> dict:
+    cameras = dict(CAMERA_PRESETS)
+    if USER_CAMERAS.exists():
+        cameras.update(json.loads(USER_CAMERAS.read_text()))
+    return cameras
+
+
+def save_user_camera(name: str, camera: dict) -> None:
+    name = name.strip()
+    if not name or name in CAMERA_PRESETS:
+        raise ReconstructionError("Choose a new name for this camera.")
+    cameras = {}
+    if USER_CAMERAS.exists():
+        cameras = json.loads(USER_CAMERAS.read_text())
+    cameras[name] = camera
+    USER_CAMERAS.write_text(json.dumps(cameras, indent=1))
+
+
 def survey_crs(latitude: float, longitude: float) -> str:
     """Projected CRS for a survey anywhere on Earth."""
     if latitude >= 84:
@@ -176,7 +221,9 @@ def load_metadata(csv_path) -> pd.DataFrame:
         raise ReconstructionError(f"{csv_path} is missing columns: {', '.join(missing)}. "
                        "Extract the metadata again.")
     if "datetime" in df.columns:
-        times = pd.to_datetime(df["datetime"], errors="coerce")
+        times = pd.to_datetime(df["datetime"], format="%Y:%m:%d %H:%M:%S", errors="coerce")
+        if times.isna().all():
+            times = pd.to_datetime(df["datetime"], errors="coerce")
     elif "date_time" in df.columns:
         times = pd.to_datetime(df["date_time"], errors="coerce")
     else:
@@ -319,7 +366,8 @@ def write_gps(path: Path, latitude: float, longitude: float, altitude: float) ->
 
 def prepare_project(photos: pd.DataFrame, project: Path, survey: Optional[pd.DataFrame] = None,
                     log: Log = print, should_stop: Callable[[], bool] = lambda: False,
-                    progress: Callable[[int, int], None] = lambda done, total: None) -> Path:
+                    progress: Callable[[int, int], None] = lambda done, total: None,
+                    camera: Optional[dict] = None) -> Path:
     """Develop the photos into <project>/images and write <project>/cameras_in.json.
 
     Camera heights come from the drone's height above takeoff plus the reference ground
@@ -395,10 +443,19 @@ def prepare_project(photos: pd.DataFrame, project: Path, survey: Optional[pd.Dat
     from PIL import Image
     with Image.open(images / jobs[0][1]) as first:
         size, model = first.size, str(first.getexif().get(0x0110, "")).strip("\0 ")
-    lens = KNOWN_LENSES.get((model, *size))
+    lens = lens_from_camera(camera, *size) if camera else None
     if lens is None:
-        log(f"WARNING: no calibrated lens for {model} at {size[0]} x {size[1]}. The surface "
-            "may be domed; compare it with known terrain.")
+        lens = KNOWN_LENSES.get((model, *size))
+    if camera and camera.get("mode") == "estimate":
+        lens = None
+        log("Camera settings: estimate focal length and distortion from the photos.")
+    elif lens is None:
+        log(f"WARNING: no calibrated lens for {model} at {size[0]} x {size[1]}. "
+            "COLMAP will estimate the camera; the surface may be domed.")
+    else:
+        source_name = (camera or {}).get("name", model)
+        log(f"Camera settings: {source_name}, fx={lens[0]:.1f} px, k1={lens[4]:.4f}, k2={lens[5]:.4f}")
+    hold_camera = bool(camera and camera.get("mode") == "fixed" and lens is not None)
 
     offset = [float(np.floor(v)) for v in (photos["utm_x"].mean(), photos["utm_y"].mean(),
                                            heights.mean())]
@@ -418,7 +475,8 @@ def prepare_project(photos: pd.DataFrame, project: Path, survey: Optional[pd.Dat
         log(f"WARNING: no reference terrain ({error}). Broad tilts and bends will not be corrected.")
     models = photos["camera_model"].nunique(dropna=True) if "camera_model" in photos.columns else 1
     record = {"offset": offset, "crs": crs, "lens": lens, "terrain": terrain, "height_source": source,
-              "refine_camera": lens is None, "camera_mode": "auto" if models > 1 else "single",
+              "refine_camera": not hold_camera if camera else lens is None,
+              "camera_mode": "auto" if models > 1 else "single",
               "feature_image_size": 3200, "max_features": 8192,
               "match_distance": 120, "match_neighbors": 40,
               "photos": [{"name": name, "flight": int(row.flight), "sigma": sigma,

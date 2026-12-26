@@ -142,7 +142,7 @@ class MetadataExtractionTab(QWidget):
         layout.addWidget(input_group)
         
         # Camera settings group
-        camera_group = QGroupBox("Camera Sensor Settings")
+        camera_group = QGroupBox("Camera Sensor Settings (optional, for the metadata table)")
         camera_layout = QGridLayout(camera_group)
         
         # Sensor dimensions
