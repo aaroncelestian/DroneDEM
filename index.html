@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install DroneDEM</title>
+  <style>
+    :root {
+      --ink: #243028;
+      --muted: #5c675f;
+      --paper: #f3eee4;
+      --card: #fffdf8;
+      --line: #d8ccb8;
+      --teal: #1d6f78;
+      --teal-dark: #14555c;
+      --sand: #c9843a;
+      --ok: #1f7a4d;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background:
+        radial-gradient(circle at 12% 8%, rgba(29, 111, 120, 0.12), transparent 28%),
+        radial-gradient(circle at 88% 0%, rgba(201, 132, 58, 0.14), transparent 26%),
+        var(--paper);
+      font-family: "Iowan Old Style", Palatino, "Palatino Linotype", Georgia, serif;
+      line-height: 1.5;
+    }
+    header, main, footer { width: min(920px, calc(100% - 32px)); margin: 0 auto; }
+    header { padding: 36px 0 12px; display: flex; gap: 18px; align-items: center; }
+    header img { width: 72px; height: 72px; border-radius: 16px; border: 1px solid var(--line); }
+    h1, h2, h3 { line-height: 1.2; }
+    h1 { margin: 0 0 6px; font-size: 2.1rem; }
+    h2 { margin: 0 0 12px; font-size: 1.35rem; }
+    p { margin: 0 0 12px; }
+    .lede { color: var(--muted); max-width: 40rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 22px 24px;
+      margin: 16px 0;
+    }
+    .detected { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: center; }
+    .pill {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #e7f1f1;
+      color: var(--teal-dark);
+      font-family: ui-sans-serif, system-ui, sans-serif;
+      font-size: 0.85rem;
+    }
+    .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+    a.button, button.button {
+      appearance: none;
+      border: 0;
+      background: var(--teal);
+      color: white;
+      text-decoration: none;
+      padding: 11px 16px;
+      border-radius: 10px;
+      font: 600 0.95rem ui-sans-serif, system-ui, sans-serif;
+      cursor: pointer;
+    }
+    a.button.secondary, button.button.secondary {
+      background: transparent;
+      color: var(--teal-dark);
+      border: 1px solid var(--teal);
+    }
+    ol.steps { padding-left: 1.2rem; margin: 0; }
+    ol.steps li { margin: 0 0 10px; }
+    code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .note { color: var(--muted); font-size: 0.95rem; }
+    footer { padding: 8px 0 40px; color: var(--muted); }
+    .hidden { display: none; }
+    @media (max-width: 720px) {
+      .grid { grid-template-columns: 1fr; }
+      header { align-items: flex-start; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <img src="assets/drone_icon.png" alt="DroneDEM contour map icon">
+    <div>
+      <h1>Install DroneDEM</h1>
+      <p class="lede">Download the package for this computer, run the installer, and let it check that Python, OpenMVS and the program files are in place.</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="card detected">
+      <div>
+        <div class="pill" id="os-pill">Detecting this computer…</div>
+        <h2 id="os-title" style="margin-top:10px">Choose the matching package</h2>
+        <p class="note" id="os-note">The installer needs an internet connection. It downloads a private Python, the Python packages, and OpenMVS.</p>
+      </div>
+      <div class="actions">
+        <a class="button" id="primary-download" href="#">Download</a>
+        <button class="button secondary" type="button" id="switch-os">Show the other system</button>
+      </div>
+    </section>
+
+    <section class="card" id="mac-steps">
+      <h2>Mac steps</h2>
+      <ol class="steps">
+        <li>Download <span class="mono">DroneDEM-1.1.0-macOS-arm64.zip</span> and unzip it.</li>
+        <li>Open the unzipped folder and read <span class="mono">Install.html</span> if you want the same steps beside the files.</li>
+        <li>Double-click <span class="mono">Install DroneDEM.command</span>. If macOS blocks it, right-click the file and choose <strong>Open</strong>.</li>
+        <li>Leave the Terminal window open. The installer downloads Python and OpenMVS, then runs the install check.</li>
+        <li>When the check report opens and every row says Pass, open <strong>DroneDEM</strong> from your Applications folder.</li>
+      </ol>
+      <p class="note">This package is for Apple Silicon Macs. The program is installed at <span class="mono">~/Applications/DroneDEM.app</span>.</p>
+    </section>
+
+    <section class="card hidden" id="windows-steps">
+      <h2>Windows steps</h2>
+      <ol class="steps">
+        <li>Download <span class="mono">DroneDEM-1.1.0-windows-x64.zip</span> and unzip it.</li>
+        <li>Open the unzipped folder and read <span class="mono">Install.html</span> if you want the same steps beside the files.</li>
+        <li>Double-click <span class="mono">Install DroneDEM.bat</span>. If Windows warns about the file, choose <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
+        <li>Leave the Command Prompt window open. The installer downloads Python and OpenMVS, then runs the install check.</li>
+        <li>When the check report opens and every row says Pass, start <strong>DroneDEM</strong> from the Desktop shortcut.</li>
+      </ol>
+      <p class="note">This package is for 64-bit Windows. The program is installed at <span class="mono">%LOCALAPPDATA%\DroneDEM</span>.</p>
+    </section>
+
+    <section class="grid">
+      <article class="card">
+        <h2>What the installer does</h2>
+        <p>You do not need to install Python or conda first. The installer:</p>
+        <ol class="steps">
+          <li>Downloads a private Python into a cache folder</li>
+          <li>Copies the DroneDEM program files</li>
+          <li>Installs the Python packages</li>
+          <li>Downloads OpenMVS</li>
+          <li>Writes a launcher and runs the install check</li>
+        </ol>
+      </article>
+      <article class="card">
+        <h2>How the check works</h2>
+        <p>A web page cannot look inside this computer. The installer runs a local check after setup and opens a report.</p>
+        <p>The check confirms:</p>
+        <ol class="steps">
+          <li>The install folder and program files</li>
+          <li>The private Python</li>
+          <li>The Python packages</li>
+          <li>The OpenMVS programs</li>
+          <li>The launcher</li>
+        </ol>
+        <p class="note">To run the check again later, use the commands in the troubleshooting section.</p>
+      </article>
+    </section>
+
+    <section class="card">
+      <h2>If something fails</h2>
+      <p><strong>The download does not start.</strong> Open the <a href="https://github.com/aaroncelestian/DroneDEM/releases">GitHub releases</a> page and download the Mac or Windows zip from there.</p>
+      <p><strong>macOS says the file cannot be opened.</strong> Right-click <span class="mono">Install DroneDEM.command</span> and choose Open. Other Macs may also need a Developer ID signature and Apple notarization before Gatekeeper stays quiet.</p>
+      <p><strong>Windows SmartScreen appears.</strong> Choose More info, then Run anyway.</p>
+      <p><strong>The installer stops during a download.</strong> Check the internet connection and run the installer again. It reuses files that already downloaded.</p>
+      <p><strong>The check report shows Fail.</strong> Read the detail column, then run the installer again. To repeat only the check:</p>
+      <p class="mono" id="recheck-mac">~/Applications/DroneDEM.app/Contents/Resources/venv/bin/python ~/Applications/DroneDEM.app/Contents/Resources/app/check_install.py --open</p>
+      <p class="mono hidden" id="recheck-windows">%LOCALAPPDATA%\DroneDEM\venv\Scripts\python.exe %LOCALAPPDATA%\DroneDEM\app\check_install.py --open</p>
+    </section>
+  </main>
+
+  <footer>
+    <p>DroneDEM 1.1.0 · <a href="https://github.com/aaroncelestian/DroneDEM">Source code</a></p>
+  </footer>
+
+  <script>
+    const packages = {
+      mac: {
+        pill: "This computer looks like a Mac",
+        title: "Download the Mac package",
+        note: "Apple Silicon Macs can use this installer. It needs an internet connection and writes DroneDEM into your Applications folder.",
+        href: "https://github.com/aaroncelestian/DroneDEM/releases/latest/download/DroneDEM-1.1.0-macOS-arm64.zip",
+        label: "Download for Mac",
+        other: "windows"
+      },
+      windows: {
+        pill: "This computer looks like Windows",
+        title: "Download the Windows package",
+        note: "64-bit Windows can use this installer. It needs an internet connection and writes DroneDEM into your local AppData folder.",
+        href: "https://github.com/aaroncelestian/DroneDEM/releases/latest/download/DroneDEM-1.1.0-windows-x64.zip",
+        label: "Download for Windows",
+        other: "mac"
+      },
+      other: {
+        pill: "This computer is not Mac or Windows",
+        title: "Choose a package",
+        note: "The standalone installers are for Apple Silicon Macs and 64-bit Windows.",
+        href: "https://github.com/aaroncelestian/DroneDEM",
+        label: "Open the source code",
+        other: "mac"
+      }
+    };
+
+    function detectOs() {
+      const forced = new URLSearchParams(location.search).get("os");
+      if (forced === "mac" || forced === "windows") return forced;
+      const text = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent;
+      if (/Win/i.test(text)) return "windows";
+      if (/Mac/i.test(text)) return "mac";
+      return "other";
+    }
+
+    function show(os) {
+      const info = packages[os] || packages.other;
+      document.getElementById("os-pill").textContent = info.pill;
+      document.getElementById("os-title").textContent = info.title;
+      document.getElementById("os-note").textContent = info.note;
+      const download = document.getElementById("primary-download");
+      download.href = info.href;
+      download.textContent = info.label;
+      document.getElementById("mac-steps").classList.toggle("hidden", os !== "mac");
+      document.getElementById("windows-steps").classList.toggle("hidden", os !== "windows");
+      document.getElementById("recheck-mac").classList.toggle("hidden", os === "windows");
+      document.getElementById("recheck-windows").classList.toggle("hidden", os !== "windows");
+      document.getElementById("switch-os").dataset.os = info.other;
+      document.getElementById("switch-os").textContent = info.other === "windows" ? "Show Windows steps" : "Show Mac steps";
+      if (os === "other") {
+        document.getElementById("mac-steps").classList.remove("hidden");
+        document.getElementById("windows-steps").classList.remove("hidden");
+      }
+    }
+
+    document.getElementById("switch-os").addEventListener("click", function () {
+      show(this.dataset.os || "windows");
+    });
+    show(detectOs());
+  </script>
+</body>
+</html>

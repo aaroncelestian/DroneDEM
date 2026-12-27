@@ -23,7 +23,7 @@ A comprehensive PySide6 GUI application for processing drone imagery into Digita
 
 ### Standalone installer
 
-The install guide is `docs/index.html`. It detects Mac or Windows, links to the matching zip, and explains the install check.
+The install guide is `index.html`. GitHub Pages serves that file at the site root. It detects Mac or Windows, links to the matching zip, and explains the install check.
 
 **Build the packages.** The computer that packages DroneDEM must already have Python 3 installed. Conda is optional. A Mac can build both zip files. Windows builds the Windows zip.
 
@@ -111,7 +111,7 @@ DroneDEM/
 ├── map_export.py                # Export maps as pictures and GIS files
 ├── import_lidar.py              # Import USGS lidar for comparison
 ├── check_install.py             # Confirm Python, OpenMVS and the launcher
-├── docs/index.html              # Install guide for Mac and Windows
+├── index.html                   # Install guide for Mac and Windows
 ├── colmap_worker.py             # Camera positions (COLMAP)
 ├── surface_products.py          # DSM, DTM and orthomosaic
 ├── topo_transects.py            # DEM figure with profiles uphill from the shoreline
