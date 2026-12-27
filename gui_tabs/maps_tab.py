@@ -9,8 +9,9 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QFont, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDoubleSpinBox, QFileDialog,
-                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox, QPushButton, QSpinBox, QSplitter,
-                               QStackedWidget, QTableWidget, QTableWidgetItem, QTextEdit,
+                               QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+                               QPushButton, QSpinBox, QSplitter, QStackedWidget, QTableWidget,
+                               QTableWidgetItem, QTextEdit, QTreeWidget, QTreeWidgetItem,
                                QVBoxLayout, QWidget)
 
 sys.path.append(str(Path(__file__).parent.parent))
@@ -214,6 +215,112 @@ def load_table(path):
     return None, text
 
 
+SECTIONS = (
+    "Elevation",
+    "Orthomosaic",
+    "Terrain products",
+    "High resolution",
+    "Checks and comparison",
+    "Videos",
+    "Tables and logs",
+)
+
+MAP_SECTIONS = {
+    "Surface hillshade": "Elevation",
+    "Bare-ground hillshade": "Elevation",
+    "Surface picture": "Elevation",
+    "Bare-ground picture": "Elevation",
+    "Orthomosaic": "Orthomosaic",
+    "Cleaned orthomosaic": "Orthomosaic",
+    "Relief overview": "Terrain products",
+    "Bare-ground relief": "Terrain products",
+    "Topographic map": "Terrain products",
+    "Elevation profiles": "Terrain products",
+    "Pit map": "Terrain products",
+    "Pit close-up": "Terrain products",
+    "Coverage": "Checks and comparison",
+    "Photo placement": "Checks and comparison",
+    "Lidar hillshade": "Checks and comparison",
+    "DTM minus reference terrain": "Checks and comparison",
+}
+
+
+def section_of(kind, label):
+    """Name of the list section a product belongs in."""
+    if kind == "video":
+        return "Videos"
+    if kind == "table":
+        return "Tables and logs"
+    if "high-resolution" in label.lower():
+        return "High resolution"
+    return MAP_SECTIONS.get(label, "Terrain products")
+
+
+class ProductList(QTreeWidget):
+    """Products grouped into collapsible sections, addressed by their index in items."""
+
+    row_changed = Signal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setHeaderHidden(True)
+        self.setIndentation(12)
+        self.setUniformRowHeights(True)
+        self._rows = {}
+        self._collapsed = set()
+        self.currentItemChanged.connect(self._on_current)
+        self.itemCollapsed.connect(lambda item: self._collapsed.add(item.text(0)))
+        self.itemExpanded.connect(lambda item: self._collapsed.discard(item.text(0)))
+
+    def _on_current(self, item, _previous):
+        row = item.data(0, Qt.UserRole) if item else None
+        if row is not None:
+            self.row_changed.emit(row)
+
+    def set_items(self, items):
+        self.clear()
+        self._rows = {}
+        groups = {name: [] for name in SECTIONS}
+        for row, (kind, label, path) in enumerate(items):
+            groups[section_of(kind, label)].append((row, label, path))
+        for name, entries in groups.items():
+            if not entries:
+                continue
+            section = QTreeWidgetItem(self, [name])
+            section.setFlags(Qt.ItemIsEnabled)
+            font = section.font(0)
+            font.setBold(True)
+            section.setFont(0, font)
+            for row, label, path in entries:
+                child = QTreeWidgetItem(section, [label])
+                child.setData(0, Qt.UserRole, row)
+                child.setToolTip(0, str(path))
+                self._rows[row] = child
+            section.setExpanded(name not in self._collapsed)
+
+    def currentRow(self):
+        item = self.currentItem()
+        row = item.data(0, Qt.UserRole) if item else None
+        return -1 if row is None else row
+
+    def setCurrentRow(self, row):
+        item = self._rows.get(row)
+        if item is None:
+            return
+        item.parent().setExpanded(True)
+        self.setCurrentItem(item)
+        self.scrollToItem(item)
+
+
+def _group(title):
+    box = QGroupBox(title)
+    grid = QGridLayout(box)
+    grid.setContentsMargins(8, 4, 8, 6)
+    grid.setHorizontalSpacing(6)
+    grid.setVerticalSpacing(4)
+    return box, grid
+
+
 class MapsTab(QWidget):
     """Browse maps from a finished run and make relief products."""
 
@@ -239,12 +346,9 @@ class MapsTab(QWidget):
         header.setFont(QFont("Arial", 16, QFont.Bold))
         layout.addWidget(header)
         description = QLabel(
-            "Review the maps from a finished run. Relief maps remove the broad slope so "
-            "small landforms stand out. Use the bare-ground relief for terrain shape. "
-            "Highlight areas that need a finer point cloud. "
-            "Import lidar to compare a USGS DEM with this survey. "
-            "Export maps to save preview pictures, full-resolution pictures and GIS files. "
-            "Scroll to zoom and drag to pan. Tables stay usable while a build is running.")
+            "Review the results of a run and make more products from them. Hover a button to "
+            "see what it does. Scroll to zoom and drag to pan. Tables stay usable while a build "
+            "is running.")
         description.setWordWrap(True)
         layout.addWidget(description)
 
@@ -256,11 +360,20 @@ class MapsTab(QWidget):
         browse = QPushButton("Browse...")
         browse.clicked.connect(self.browse_run)
         row.addWidget(browse)
+        self.open_btn = QPushButton("Open folder")
+        self.open_btn.setToolTip("Open the current run folder.")
+        self.open_btn.clicked.connect(self.open_run)
+        row.addWidget(self.open_btn)
+        self.export_btn = QPushButton("Export...")
+        self.export_btn.setToolTip(
+            "Save preview pictures, full-resolution pictures and GIS files to a folder.")
+        self.export_btn.clicked.connect(self.export_maps)
+        row.addWidget(self.export_btn)
         layout.addLayout(row)
 
-        controls = QHBoxLayout()
         self.relief_btn = QPushButton("Relief")
-        self.relief_btn.setToolTip("Make surface relief maps that remove the broad slope.")
+        self.relief_btn.setToolTip(
+            "Make surface relief maps that remove the broad slope so small landforms stand out.")
         self.relief_btn.clicked.connect(lambda: self.make_relief(False))
         self.bare_btn = QPushButton("Bare relief")
         self.bare_btn.setToolTip("Make bare-ground relief maps for terrain shape.")
@@ -292,49 +405,59 @@ class MapsTab(QWidget):
             "Make 3D fly-through videos of the orthomosaic and the DEM. "
             "The camera path and height exaggeration are chosen for you.")
         self.fly_btn.clicked.connect(self.make_flythrough)
-        self.export_btn = QPushButton("Export")
-        self.export_btn.setToolTip(
-            "Save preview pictures, full-resolution pictures and GIS files to a folder.")
-        self.export_btn.clicked.connect(self.export_maps)
-        self.open_btn = QPushButton("Folder")
-        self.open_btn.setToolTip("Open the current run folder.")
-        self.open_btn.clicked.connect(self.open_run)
         for button in (self.relief_btn, self.bare_btn, self.topo_btn, self.profile_btn, self.pit_btn,
-                       self.detail_btn, self.lidar_btn, self.clean_btn, self.fly_btn, self.export_btn, self.open_btn):
-            button.setMinimumHeight(36)
-            controls.addWidget(button)
-        controls.addStretch()
-        layout.addLayout(controls)
+                       self.detail_btn, self.lidar_btn, self.clean_btn, self.fly_btn):
+            button.setMinimumHeight(30)
 
-        scale_row = QHBoxLayout()
-        scale_row.addWidget(QLabel("Relief scale:"))
         self.relief_scale = QSpinBox()
         self.relief_scale.setRange(10, 500)
         self.relief_scale.setValue(60)
         self.relief_scale.setSuffix(" m")
         self.relief_scale.setToolTip("Distance used to remove the broad slope from the relief maps.")
-        scale_row.addWidget(self.relief_scale)
-        scale_row.addSpacing(20)
-        scale_row.addWidget(QLabel("Contour interval:"))
         self.contour_interval = QDoubleSpinBox()
         self.contour_interval.setRange(0, 500)
         self.contour_interval.setDecimals(2)
         self.contour_interval.setSpecialValueText("Auto")
         self.contour_interval.setToolTip("Height between contour lines. Auto suits the relief.")
-        scale_row.addWidget(self.contour_interval)
         self.contour_unit = QComboBox()
         self.contour_unit.addItems(["metres", "feet"])
-        scale_row.addWidget(self.contour_unit)
-        scale_row.addStretch()
-        layout.addLayout(scale_row)
+        self.contour_unit.setToolTip("Units for the contour interval and the topographic map.")
+
+        controls = QHBoxLayout()
+        controls.setSpacing(8)
+
+        terrain, grid = _group("Terrain maps")
+        grid.addWidget(self.relief_btn, 0, 0)
+        grid.addWidget(self.bare_btn, 0, 1)
+        grid.addWidget(QLabel("Scale:"), 0, 2)
+        grid.addWidget(self.relief_scale, 0, 3)
+        grid.addWidget(self.topo_btn, 1, 0, 1, 2)
+        grid.addWidget(QLabel("Interval:"), 1, 2)
+        grid.addWidget(self.contour_interval, 1, 3)
+        grid.addWidget(self.contour_unit, 1, 4)
+        controls.addWidget(terrain)
+
+        analysis, grid = _group("Analysis")
+        grid.addWidget(self.profile_btn, 0, 0)
+        grid.addWidget(self.pit_btn, 0, 1)
+        grid.addWidget(self.lidar_btn, 1, 0, 1, 2)
+        controls.addWidget(analysis)
+
+        refine, grid = _group("Refine and video")
+        grid.addWidget(self.detail_btn, 0, 0)
+        grid.addWidget(self.clean_btn, 0, 1)
+        grid.addWidget(self.fly_btn, 1, 0, 1, 2)
+        controls.addWidget(refine)
+        controls.addStretch()
+        layout.addLayout(controls)
 
         self.status_label = QLabel(CHECKLIST)
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
 
         splitter = QSplitter(Qt.Horizontal)
-        self.map_list = QListWidget()
-        self.map_list.currentRowChanged.connect(self.show_item)
+        self.map_list = ProductList()
+        self.map_list.row_changed.connect(self.show_item)
         splitter.addWidget(self.map_list)
         self.stack = QStackedWidget()
         self.preview = ZoomPanView(placeholder="Maps appear here")
@@ -359,7 +482,8 @@ class MapsTab(QWidget):
         video_layout.addWidget(self.play_btn, 0, Qt.AlignLeft)
         self.stack.addWidget(self.video_page)
         splitter.addWidget(self.stack)
-        splitter.setSizes([240, 700])
+        splitter.setSizes([250, 700])
+        splitter.setStretchFactor(1, 1)
         layout.addWidget(splitter, 1)
 
     def run_folder(self):
@@ -448,17 +572,19 @@ class MapsTab(QWidget):
         folder = self.run_folder()
         previous = None
         if keep_view and 0 <= self.map_list.currentRow() < len(self.items):
-            previous = self.items[self.map_list.currentRow()][1]
-        self.map_list.blockSignals(True)
-        self.map_list.clear()
+            previous = self.items[self.map_list.currentRow()][2]
         maps = runner.product_maps(folder) if folder.is_dir() else []
         tables = runner.product_tables(folder) if folder.is_dir() else []
         videos = runner.product_videos(folder) if folder.is_dir() else []
         self.items = [("map", label, path) for label, path in maps]
         self.items.extend(("video", label, path) for label, path in videos)
         self.items.extend(("table", label, path) for label, path in tables)
-        for kind, label, _ in self.items:
-            self.map_list.addItem(f"{kind.capitalize()}: {label}")
+        order = list(MAP_SECTIONS)
+        self.items.sort(key=lambda item: (SECTIONS.index(section_of(item[0], item[1])),
+                                          order.index(item[1]) if item[0] == "map" and item[1] in order
+                                          else len(order)))
+        self.map_list.blockSignals(True)
+        self.map_list.set_items(self.items)
         self.map_list.blockSignals(False)
         ready = bool(self.items)
         self.relief_btn.setEnabled((folder / "results" / "dsm_filled.tif").exists())
@@ -481,12 +607,15 @@ class MapsTab(QWidget):
         self.open_btn.setEnabled(folder.is_dir())
         if ready:
             extra = " Build is still running; new files appear here as they are written." if self.watching else ""
-            self.status_label.setText(
-                f"{len(maps)} maps and {len(tables)} tables in {folder}.{extra}")
+            counts = [f"{len(maps)} maps"]
+            if videos:
+                counts.append(f"{len(videos)} videos")
+            counts.append(f"{len(tables)} tables")
+            self.status_label.setText(f"{', '.join(counts)} in {folder.name}.{extra}")
             row = 0
             if previous:
-                for index, (_, label, _) in enumerate(self.items):
-                    if label == previous:
+                for index, (_, _, path) in enumerate(self.items):
+                    if path == previous:
                         row = index
                         break
             self.map_list.setCurrentRow(row)
