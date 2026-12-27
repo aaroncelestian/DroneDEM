@@ -23,9 +23,9 @@ A comprehensive PySide6 GUI application for processing drone imagery into Digita
 
 ### Standalone installer
 
-There are two different steps.
+The install guide is `docs/index.html`. It detects Mac or Windows, links to the matching zip, and explains the install check.
 
-**Build the installer.** The computer that packages DroneDEM must already have Python 3 installed. Conda is optional. A normal Mac Terminal, Windows Command Prompt, or PowerShell window is enough if `python3`, `python`, or `py` works there.
+**Build the packages.** The computer that packages DroneDEM must already have Python 3 installed. Conda is optional. A Mac can build both zip files. Windows builds the Windows zip.
 
 macOS Terminal:
 
@@ -41,17 +41,29 @@ python packaging\build_installer.py
 
 If `python` is not found on Windows, try `py packaging\build_installer.py`.
 
-**Install and run DroneDEM.** The finished installer does not need Python or conda already installed. It downloads a private Python, the Python packages, and OpenMVS.
+The packages are written to:
 
-1. On macOS, open `dist/DroneDEM-1.1.0-macOS-arm64.dmg` on Apple Silicon, or the matching disk image for the Mac you built on.
-2. Double-click **Install DroneDEM**.
-3. When it finishes, open **DroneDEM** from your Applications folder.
+- `dist/DroneDEM-1.1.0-macOS-arm64.zip`
+- `dist/DroneDEM-1.1.0-windows-x64.zip`
 
-The macOS installer writes `~/Applications/DroneDEM.app`.
+**Install and run DroneDEM.** The finished installer does not need Python or conda already installed. It downloads a private Python, the Python packages, and OpenMVS, then checks the install.
 
-The macOS disk image and installer app are codesigned with the best certificate on the build machine. A Developer ID Application certificate and Apple notarization are required before other Macs can open the download without a Gatekeeper warning.
+1. Unzip the package for this computer.
+2. Open `Install.html` for the steps.
+3. On a Mac, double-click **Install DroneDEM.command**. On Windows, double-click **Install DroneDEM.bat**.
+4. Leave the window open until the check report appears.
+5. When every check says Pass, open **DroneDEM**.
 
-On Windows, after the build finishes, start `Install DroneDEM.bat` from `dist\windows-x64`. That installer also downloads a private Python, so the customer does not need Python or conda.
+The macOS installer writes `~/Applications/DroneDEM.app`. The Windows installer writes `%LOCALAPPDATA%\DroneDEM`.
+
+If macOS blocks the `.command` file, right-click it and choose Open. Other Macs may still need a Developer ID certificate and Apple notarization before Gatekeeper stays quiet.
+
+To repeat the install check later:
+
+```bash
+~/Applications/DroneDEM.app/Contents/Resources/venv/bin/python \
+  ~/Applications/DroneDEM.app/Contents/Resources/app/check_install.py --open
+```
 
 ### Developer setup
 
@@ -98,6 +110,8 @@ DroneDEM/
 ├── detail_subset.py             # Photo subset for a highlighted rebuild
 ├── map_export.py                # Export maps as pictures and GIS files
 ├── import_lidar.py              # Import USGS lidar for comparison
+├── check_install.py             # Confirm Python, OpenMVS and the launcher
+├── docs/index.html              # Install guide for Mac and Windows
 ├── colmap_worker.py             # Camera positions (COLMAP)
 ├── surface_products.py          # DSM, DTM and orthomosaic
 ├── topo_transects.py            # DEM figure with profiles uphill from the shoreline

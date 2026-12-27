@@ -20,9 +20,11 @@ echo.
 if not exist "%PYTHON_HOME%\python.exe" (
   echo Downloading Python %PYTHON_VERSION%...
   powershell -NoProfile -Command "Invoke-WebRequest -Uri '%URL%' -OutFile '%CACHE%\%ARCHIVE%'"
+  if errorlevel 1 goto :fail
   if exist "%PYTHON_HOME%" rmdir /s /q "%PYTHON_HOME%"
   mkdir "%PYTHON_HOME%"
   tar -xzf "%CACHE%\%ARCHIVE%" -C "%PYTHON_HOME%" --strip-components 1
+  if errorlevel 1 goto :fail
 )
 
 if "%DRONEDEM_PREFIX%"=="" (
@@ -33,6 +35,20 @@ if "%DRONEDEM_PREFIX%"=="" (
 
 echo Installing into %PREFIX%
 "%PYTHON_HOME%\python.exe" "%PAYLOAD%\install.py" --standalone --payload "%PAYLOAD%" --prefix "%PREFIX%"
+if errorlevel 1 goto :fail
+
+echo.
+echo Checking the install...
+"%PREFIX%\venv\Scripts\python.exe" "%PREFIX%\app\check_install.py" --prefix "%PREFIX%" --open
+if errorlevel 1 goto :fail
+
 echo.
 echo DroneDEM is ready. Start it with "%PREFIX%\DroneDEM.bat"
 pause
+exit /b 0
+
+:fail
+echo.
+echo The install did not finish. Leave this window open and read the messages above.
+pause
+exit /b 1

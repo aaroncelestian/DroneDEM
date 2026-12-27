@@ -189,6 +189,7 @@ DroneDEM.bat
 DOCS/
 *.png
 !assets/drone_icon.png
+!docs/drone_icon.png
 *.jpg
 *.jpeg
 *.tif

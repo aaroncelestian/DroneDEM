@@ -51,6 +51,7 @@ APP_SOURCES = (
     "topo_map.py",
     "camera_detect.py",
     "install.py",
+    "check_install.py",
     "requirements.txt",
     "README.md",
     "LICENSE",

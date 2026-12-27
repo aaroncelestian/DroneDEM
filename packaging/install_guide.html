@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install DroneDEM</title>
+  <style>
+    body { margin: 0; background: #f3eee4; color: #243028; font-family: Palatino, Georgia, serif; line-height: 1.5; }
+    main { width: min(760px, calc(100% - 32px)); margin: 36px auto; background: #fffdf8; border: 1px solid #d8ccb8; border-radius: 16px; padding: 28px 30px; }
+    h1 { margin-top: 0; }
+    li { margin-bottom: 10px; }
+    code { font-family: ui-monospace, Menlo, Consolas, monospace; }
+    .note { color: #5c675f; }
+    .mac, .windows { display: none; }
+    body.mac .mac, body.windows .windows { display: block; }
+  </style>
+</head>
+<body class="{{PLATFORM}}">
+  <main>
+    <h1>Install DroneDEM</h1>
+    <p>This folder already contains the installer. You do not need Python or conda first. Keep an internet connection open, because setup downloads a private Python and OpenMVS.</p>
+
+    <div class="mac">
+      <ol>
+        <li>Double-click <code>Install DroneDEM.command</code>. If macOS blocks it, right-click the file and choose Open.</li>
+        <li>Leave the Terminal window open until the install check finishes.</li>
+        <li>Read the check report. Every row should say Pass.</li>
+        <li>Open <strong>DroneDEM</strong> from your Applications folder.</li>
+      </ol>
+      <p class="note">The program is installed at <code>~/Applications/DroneDEM.app</code>.</p>
+      <p class="note">To run the check again later:</p>
+      <p><code>~/Applications/DroneDEM.app/Contents/Resources/venv/bin/python ~/Applications/DroneDEM.app/Contents/Resources/app/check_install.py --open</code></p>
+    </div>
+
+    <div class="windows">
+      <ol>
+        <li>Double-click <code>Install DroneDEM.bat</code>. If Windows warns about the file, choose More info, then Run anyway.</li>
+        <li>Leave the Command Prompt window open until the install check finishes.</li>
+        <li>Read the check report. Every row should say Pass.</li>
+        <li>Start <strong>DroneDEM</strong> from the Desktop shortcut.</li>
+      </ol>
+      <p class="note">The program is installed at <code>%LOCALAPPDATA%\DroneDEM</code>.</p>
+      <p class="note">To run the check again later:</p>
+      <p><code>%LOCALAPPDATA%\DroneDEM\venv\Scripts\python.exe %LOCALAPPDATA%\DroneDEM\app\check_install.py --open</code></p>
+    </div>
+  </main>
+</body>
+</html>

@@ -40,5 +40,10 @@ echo "Installing into ${PREFIX}"
 "${PYTHON_HOME}/bin/python3" "${PAYLOAD}/install.py" --standalone --payload "$PAYLOAD" --prefix "$PREFIX"
 
 echo
+echo "Checking the install..."
+"${PREFIX}/Contents/Resources/venv/bin/python" \
+  "${PREFIX}/Contents/Resources/app/check_install.py" --prefix "$PREFIX" --open
+
+echo
 echo "DroneDEM is ready. Open it from Applications, or run:"
 echo "  open \"$PREFIX\""

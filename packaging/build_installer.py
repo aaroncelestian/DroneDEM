@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Build a standalone DroneDEM installer.
+"""Build standalone DroneDEM zip packages.
 
-macOS:
     python3 packaging/build_installer.py
-    open dist/DroneDEM-1.1.0-macOS-arm64.dmg
+    open dist/DroneDEM-1.1.0-macOS-arm64.zip
 """
 
 from __future__ import print_function
@@ -12,8 +11,8 @@ import os
 import platform
 import shutil
 import stat
-import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -41,6 +40,7 @@ PAYLOAD_NAMES = (
     "topo_map.py",
     "camera_detect.py",
     "install.py",
+    "check_install.py",
     "requirements.txt",
     "README.md",
     "LICENSE",
@@ -48,37 +48,6 @@ PAYLOAD_NAMES = (
     "gui_dialogs",
     "assets",
 )
-
-
-def codesign_identity():
-    try:
-        text = subprocess.check_output(
-            ["security", "find-identity", "-v", "-p", "codesigning"], text=True)
-    except (OSError, subprocess.CalledProcessError):
-        return "-"
-    developer = development = None
-    for line in text.splitlines():
-        if '"' not in line:
-            continue
-        name = line.split('"')[1]
-        if name.startswith("Developer ID Application:") and developer is None:
-            developer = name
-        elif name.startswith("Apple Development:") and development is None:
-            development = name
-    return developer or development or "-"
-
-
-def sign_macos(path):
-    identity = codesign_identity()
-    command = ["codesign", "--force", "--deep", "--sign", identity, str(path)]
-    if identity != "-":
-        stamped = subprocess.run(command + ["--timestamp"])
-        if stamped.returncode == 0:
-            print("Signed", path, "with", identity)
-            return identity
-    subprocess.check_call(command)
-    print("Signed", path, "with", identity)
-    return identity
 
 
 def copy_payload(dest):
@@ -97,10 +66,44 @@ def copy_payload(dest):
             shutil.copy2(str(source), str(target))
 
 
-def build_macos():
+def write_guide(dest, platform_name):
+    source = HERE / "install_guide.html"
+    text = source.read_text(encoding="utf-8").replace("{{PLATFORM}}", platform_name)
+    dest.write_text(text, encoding="utf-8")
+
+
+def add_to_zip(archive, path, arcname, executable=False):
+    info = zipfile.ZipInfo.from_file(path, arcname)
+    if path.is_dir():
+        archive.writestr(info, "")
+        return
+    if executable:
+        info.external_attr = (0o755 << 16)
+    with path.open("rb") as handle:
+        archive.writestr(info, handle.read(), compress_type=zipfile.ZIP_DEFLATED)
+
+
+def zip_stage(stage, zip_path):
+    if zip_path.exists():
+        zip_path.unlink()
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        for path in sorted(stage.rglob("*")):
+            arcname = str(Path(stage.name) / path.relative_to(stage))
+            executable = path.suffix in {".command", ".sh"} or path.name == "Install DroneDEM.command"
+            add_to_zip(archive, path, arcname, executable=executable and path.is_file())
+    print("Built", zip_path)
+    return zip_path
+
+
+def macos_arch():
     machine = platform.machine().lower()
-    arch = "arm64" if machine in ("arm64", "aarch64") else "x86_64"
-    stage = DIST / ("macos-" + arch)
+    return "arm64" if machine in ("arm64", "aarch64") else "x86_64"
+
+
+def build_macos():
+    arch = macos_arch()
+    folder = "DroneDEM-%s-macOS-%s" % (VERSION, arch)
+    stage = DIST / folder
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True)
@@ -109,59 +112,56 @@ def build_macos():
     command = stage / "Install DroneDEM.command"
     shutil.copy2(str(HERE / "bootstrap_macos.sh"), str(command))
     command.chmod(command.stat().st_mode | stat.S_IEXEC)
-
-    readme = stage / "Read Me.txt"
-    readme.write_text(
+    write_guide(stage / "Install.html", "mac")
+    (stage / "Read Me.txt").write_text(
         "DroneDEM standalone installer\n\n"
-        "Double-click Install DroneDEM.command.\n"
+        "Open Install.html for the illustrated steps.\n"
+        "Then double-click Install DroneDEM.command.\n"
+        "If macOS blocks the file, right-click it and choose Open.\n\n"
         "The installer downloads a private Python and OpenMVS.\n"
-        "You do not need to install Python or conda first.\n\n"
+        "You do not need to install Python or conda first.\n"
+        "Keep the Terminal window open until the install check finishes.\n\n"
         "When it finishes, open DroneDEM from your Applications folder.\n",
         encoding="utf-8")
-
-    app = stage / "Install DroneDEM.app"
-    subprocess.check_call([
-        "osacompile", "-o", str(app), str(HERE / "Install_DroneDEM.applescript")
-    ])
-    icon = ROOT / "assets" / "drone_icon.icns"
-    if icon.exists():
-        shutil.copy2(str(icon), str(app / "Contents" / "Resources" / "applet.icns"))
-    identity = sign_macos(app)
-
-    dmg = DIST / ("DroneDEM-%s-macOS-%s.dmg" % (VERSION, arch))
-    if dmg.exists():
-        dmg.unlink()
-    subprocess.check_call([
-        "hdiutil", "create", "-volname", "DroneDEM", "-srcfolder", str(stage),
-        "-ov", "-format", "UDZO", str(dmg)
-    ])
-    sign_macos(dmg)
-    print("Built", dmg)
-    if identity.startswith("Apple Development:"):
-        print("This Mac can open the signed installer. Other Macs still need a "
-              "Developer ID certificate and Apple notarization.")
-    return dmg
+    return zip_stage(stage, DIST / (folder + ".zip"))
 
 
 def build_windows():
-    stage = DIST / "windows-x64"
+    folder = "DroneDEM-%s-windows-x64" % VERSION
+    stage = DIST / folder
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True)
     copy_payload(stage / "payload")
     shutil.copy2(str(HERE / "bootstrap_windows.bat"), str(stage / "Install DroneDEM.bat"))
-    print("Built", stage)
-    return stage
+    write_guide(stage / "Install.html", "windows")
+    (stage / "Read Me.txt").write_text(
+        "DroneDEM standalone installer\r\n\r\n"
+        "Open Install.html for the illustrated steps.\r\n"
+        "Then double-click Install DroneDEM.bat.\r\n"
+        "If Windows warns about the file, choose More info, then Run anyway.\r\n\r\n"
+        "The installer downloads a private Python and OpenMVS.\r\n"
+        "You do not need to install Python or conda first.\r\n"
+        "Keep the Command Prompt window open until the install check finishes.\r\n\r\n"
+        "When it finishes, start DroneDEM from the Desktop shortcut or from\r\n"
+        "%LOCALAPPDATA%\\DroneDEM\\DroneDEM.bat.\r\n",
+        encoding="utf-8")
+    return zip_stage(stage, DIST / (folder + ".zip"))
 
 
 def main():
     DIST.mkdir(exist_ok=True)
+    built = []
     if sys.platform == "darwin":
-        build_macos()
+        built.append(build_macos())
+        built.append(build_windows())
     elif os.name == "nt":
-        build_windows()
+        built.append(build_windows())
     else:
         raise SystemExit("Build the standalone installer on macOS or Windows.")
+    print("Packages:")
+    for path in built:
+        print(" ", path)
     return 0
 
 
