@@ -135,6 +135,41 @@ class FlythroughWorker(QThread):
             self.failed.emit(str(error) or type(error).__name__)
 
 
+class OrthoCleanWorker(QThread):
+    """Evens out and fills gaps in the orthomosaic."""
+
+    log_message = Signal(str)
+    progress_updated = Signal(int, str)
+    finished_ok = Signal(str)
+    stopped = Signal()
+    failed = Signal(str)
+
+    def __init__(self, run, options):
+        super().__init__()
+        self.folder = Path(run)
+        self.options = options
+        self.should_stop = False
+
+    def stop(self):
+        self.should_stop = True
+
+    def run(self):
+        try:
+            from ortho_clean import Stopped, clean_orthomosaic
+        except Exception as error:
+            self.failed.emit(str(error) or type(error).__name__)
+            return
+        try:
+            out = clean_orthomosaic(self.folder, **self.options, log=self.log_message.emit,
+                                    progress=self.progress_updated.emit,
+                                    should_stop=lambda: self.should_stop)
+            self.finished_ok.emit(str(out))
+        except Stopped:
+            self.stopped.emit()
+        except Exception as error:
+            self.failed.emit(str(error) or type(error).__name__)
+
+
 def _flatten(value, prefix=""):
     rows = []
     if isinstance(value, dict):
@@ -247,6 +282,11 @@ class MapsTab(QWidget):
         self.lidar_btn.setToolTip(
             "Import a USGS lidar DEM, or download 3DEP, and compare it with this survey.")
         self.lidar_btn.clicked.connect(self.import_lidar)
+        self.clean_btn = QPushButton("Clean ortho")
+        self.clean_btn.setToolTip(
+            "Even out the brightness and colour seams between photos in the orthomosaic "
+            "and fill its gaps.")
+        self.clean_btn.clicked.connect(self.clean_ortho)
         self.fly_btn = QPushButton("Fly-through")
         self.fly_btn.setToolTip(
             "Make 3D fly-through videos of the orthomosaic and the DEM. "
@@ -260,7 +300,7 @@ class MapsTab(QWidget):
         self.open_btn.setToolTip("Open the current run folder.")
         self.open_btn.clicked.connect(self.open_run)
         for button in (self.relief_btn, self.bare_btn, self.topo_btn, self.profile_btn, self.pit_btn,
-                       self.detail_btn, self.lidar_btn, self.fly_btn, self.export_btn, self.open_btn):
+                       self.detail_btn, self.lidar_btn, self.clean_btn, self.fly_btn, self.export_btn, self.open_btn):
             button.setMinimumHeight(36)
             controls.addWidget(button)
         controls.addStretch()
@@ -434,6 +474,9 @@ class MapsTab(QWidget):
         has_dem = any((folder / "results" / name).exists()
                       for name in ("dsm_filled.tif", "dtm_filled.tif", "dsm.tif", "dtm.tif"))
         self.fly_btn.setEnabled(not self.worker.should_stop if flying else has_dem)
+        cleaning = isinstance(self.worker, OrthoCleanWorker) and self.worker.isRunning()
+        self.clean_btn.setEnabled(not self.worker.should_stop if cleaning
+                                  else (folder / "results" / "orthomosaic.tif").exists())
         self.export_btn.setEnabled(ready)
         self.open_btn.setEnabled(folder.is_dir())
         if ready:
@@ -585,6 +628,60 @@ class MapsTab(QWidget):
         self.status_label.setText(message.splitlines()[0])
         QMessageBox.critical(self, "Topographic map failed", message)
 
+    def clean_ortho(self):
+        if isinstance(self.worker, OrthoCleanWorker) and self.worker.isRunning():
+            self.worker.stop()
+            self.clean_btn.setEnabled(False)
+            self.status_label.setText("Stopping the orthomosaic clean-up...")
+            return
+        folder = self.run_folder()
+        if not folder.is_dir():
+            QMessageBox.warning(self, "No run", "Choose a finished reconstruction run.")
+            return
+        if self.busy():
+            return
+        from gui_dialogs.ortho_clean_dialog import OrthoCleanDialog
+        from ortho_clean import Photos
+        dialog = OrthoCleanDialog(self, has_photos=Photos.present(folder))
+        if not dialog.exec():
+            return
+        self.clean_btn.setText("Stop clean-up")
+        self.status_label.setText("Cleaning up the orthomosaic...")
+        self.progress_updated.emit(1, "Cleaning up the orthomosaic")
+        self.worker = OrthoCleanWorker(folder, dialog.options())
+        self.worker.log_message.connect(self.log_message.emit)
+        self.worker.progress_updated.connect(self.on_work_progress)
+        self.worker.finished_ok.connect(self.on_clean_done)
+        self.worker.stopped.connect(self.on_clean_stopped)
+        self.worker.failed.connect(self.on_clean_failed)
+        self.worker.start()
+
+    def _end_clean(self):
+        self.worker.wait()
+        self.clean_btn.setText("Clean ortho")
+        self.progress_updated.emit(-1, "")
+        self.reload_maps()
+
+    def on_clean_done(self, _out):
+        self._end_clean()
+        for row, (_, label, _) in enumerate(self.items):
+            if label == "Cleaned orthomosaic":
+                self.map_list.setCurrentRow(row)
+                break
+        self.status_label.setText(
+            "Cleaned orthomosaic is ready. The full-resolution file is results/orthomosaic_clean.tif.")
+        self.log_message.emit("Orthomosaic clean-up finished")
+
+    def on_clean_stopped(self):
+        self._end_clean()
+        self.status_label.setText("Orthomosaic clean-up stopped.")
+        self.log_message.emit("Orthomosaic clean-up stopped")
+
+    def on_clean_failed(self, message):
+        self._end_clean()
+        self.status_label.setText(message.splitlines()[0])
+        QMessageBox.critical(self, "Orthomosaic clean-up failed", message)
+
     def make_flythrough(self):
         if isinstance(self.worker, FlythroughWorker) and self.worker.isRunning():
             self.worker.stop()
@@ -602,13 +699,13 @@ class MapsTab(QWidget):
         self.progress_updated.emit(1, "Making fly-through videos")
         self.worker = FlythroughWorker(folder)
         self.worker.log_message.connect(self.log_message.emit)
-        self.worker.progress_updated.connect(self.on_flythrough_progress)
+        self.worker.progress_updated.connect(self.on_work_progress)
         self.worker.finished_ok.connect(self.on_flythrough_done)
         self.worker.stopped.connect(self.on_flythrough_stopped)
         self.worker.failed.connect(self.on_flythrough_failed)
         self.worker.start()
 
-    def on_flythrough_progress(self, percent, text):
+    def on_work_progress(self, percent, text):
         self.progress_updated.emit(percent, text)
         if not getattr(self.worker, "should_stop", False):
             self.status_label.setText(f"{text}... {percent}%")

@@ -69,10 +69,14 @@ def _first(folder, *names):
 def sources(run):
     """The rasters a fly-through can use from a run folder."""
     results = Path(run) / "results"
+    ortho = _first(results, "orthomosaic.tif")
+    cleaned = results / "orthomosaic_clean.tif"
+    if cleaned.exists() and (ortho is None or cleaned.stat().st_mtime >= ortho.stat().st_mtime):
+        ortho = cleaned
     return {
         "dsm": _first(results, "dsm_filled.tif", "dsm.tif"),
         "dtm": _first(results, "dtm_filled.tif", "dtm.tif"),
-        "ortho": _first(results, "orthomosaic.tif"),
+        "ortho": ortho,
         "reference": _first(results, "reference_terrain.tif", "usgs_terrain.tif"),
     }
 

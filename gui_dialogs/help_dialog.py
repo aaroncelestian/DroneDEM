@@ -70,7 +70,8 @@ open <b>Help &gt; Camera settings</b> for each field.</p>
 <h3>5 Maps</h3>
 <p>Review hillshade, orthomosaic and comparison maps. Short buttons have
 hover tips. <b>Lidar</b> imports a USGS DEM for comparison. <b>High-res</b>
-rebuilds highlighted areas at a finer point-cloud quality. <b>Fly-through</b>
+rebuilds highlighted areas at a finer point-cloud quality. <b>Clean ortho</b> evens out the seams between photos in the orthomosaic and
+fills its gaps. <b>Fly-through</b>
 makes 3D videos of the orthomosaic and the DEM automatically. <b>Export</b>
 saves pictures and GIS files.</p>
 

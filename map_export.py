@@ -85,6 +85,12 @@ def catalog(project: Path) -> list[dict]:
               preview=products / "orthomosaic.png",
               gis=[ortho],
               render={"kind": "ortho", "source": ortho} if ortho.exists() else None))
+    cleaned = results / "orthomosaic_clean.tif"
+    if cleaned.exists():
+        add(_item("orthomosaic_clean", "Cleaned orthomosaic",
+                  preview=products / "orthomosaic_clean.png",
+                  gis=[cleaned],
+                  render={"kind": "ortho", "source": cleaned}))
     add(_item("coverage", "Coverage", preview=products / "coverage.png"))
     add(_item("lidar_hillshade", "Lidar hillshade",
               preview=products / "lidar_hillshade.png",

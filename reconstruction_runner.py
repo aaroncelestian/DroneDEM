@@ -10,6 +10,7 @@ Typical use:
     python reconstruction_runner.py export full --out ~/Desktop/full_maps
     python reconstruction_runner.py lidar full --file usgs_dem.tif
     python reconstruction_runner.py flythrough full
+    python reconstruction_runner.py clean full
 
 Presets: pilot (94-photo test block), flight_offset (flights 1 and 4), full.
 """
@@ -175,6 +176,7 @@ PRODUCT_MAPS = (
     ("Surface picture", "products/dsm_filled_picture.png"),
     ("Bare-ground picture", "products/dtm_filled_picture.png"),
     ("Orthomosaic", "products/orthomosaic.png"),
+    ("Cleaned orthomosaic", "products/orthomosaic_clean.png"),
     ("Coverage", "products/coverage.png"),
     ("Lidar hillshade", "products/lidar_hillshade.png"),
     ("DTM minus reference terrain", "products/dtm_minus_terrain.png"),
@@ -1094,7 +1096,7 @@ def _cells_in_quad(quad: np.ndarray, cell: float) -> Iterable[tuple]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["status", "prepare", "run", "check", "products", "detail", "export", "lidar", "flythrough"])
+    parser.add_argument("action", choices=["status", "prepare", "run", "check", "products", "detail", "export", "lidar", "flythrough", "clean"])
     parser.add_argument("preset", nargs="?", choices=sorted(PRESETS), default="pilot")
     parser.add_argument("--name", help="project folder name (default: the preset name)")
     parser.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
@@ -1159,6 +1161,12 @@ def main() -> int:
             from flythrough import build_flythrough
             try:
                 build_flythrough(project, args.out, log=log)
+            except (FileNotFoundError, ValueError) as error:
+                raise ReconstructionError(str(error)) from error
+        elif args.action == "clean":
+            from ortho_clean import clean_orthomosaic
+            try:
+                clean_orthomosaic(project, out=args.out, log=log)
             except (FileNotFoundError, ValueError) as error:
                 raise ReconstructionError(str(error)) from error
         else:

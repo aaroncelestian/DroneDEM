@@ -120,6 +120,7 @@ DroneDEM/
 ├── tailings_volume.py           # Volume of the shoreline gravel tailings
 ├── pit_map.py                   # Lat/long map and PDF of the pits in the north field
 ├── topo_map.py                  # Topographic contour map from any DEM
+├── ortho_clean.py               # Even out photo seams and fill gaps in the orthomosaic
 ├── flythrough.py                # Automatic fly-through videos of the orthomosaic and DEM
 ├── gold_targets.py              # Gold assays, terrain and the drilling plan
 ├── _OldFiles/                   # Retired stitchers and tabs
@@ -184,6 +185,8 @@ python reconstruction_runner.py lidar full --download
   set it, in metres or feet
 - Click **Lidar** to bring in a USGS DEM GeoTIFF, a folder of tiles, or a fresh 3DEP download.
   This updates the comparison maps. It does not rebuild the drone DEM.
+- Click **Clean ortho** to even out the brightness and colour seams between photos and fill
+  gaps in the orthomosaic. The original is kept
 - Click **Fly-through** to make 3D videos of the orthomosaic and the DEM. The camera path and
   height exaggeration are chosen from the survey. Select a video in the list and click
   **Play video** to watch it
@@ -202,6 +205,7 @@ python import_lidar.py ~/DroneDEM_runs/full --file ~/Downloads/usgs_dem.tif
 python import_lidar.py ~/DroneDEM_runs/full --download
 python flythrough.py ~/DroneDEM_runs/full
 python reconstruction_runner.py flythrough full
+python ortho_clean.py ~/DroneDEM_runs/full --gap 100
 ```
 
 ### Output Files
@@ -221,6 +225,8 @@ Reconstruction runs are kept in `~/DroneDEM_runs/<name>/`:
 - **products/**: hillshade, coverage, orthomosaic and DTM-minus-reference-terrain maps
 - **products/topo_map.pdf**, **topo_map.png**, **contours.geojson**: the contour map and its lines for
   QGIS. Dashed contours cross gaps that were filled by estimate.
+- **results/orthomosaic_clean.tif**: the cleaned orthomosaic. Gaps that no photo saw are filled
+  with borrowed texture, so treat those areas as illustration
 - **products/flythrough_orthomosaic.mp4**, **flythrough_dem.mp4**: fly-through videos that follow
   the same camera path
 - **check.json**, **log.txt**: check results and the full log

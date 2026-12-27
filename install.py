@@ -53,6 +53,7 @@ APP_SOURCES = (
     "pit_map.py",
     "topo_map.py",
     "flythrough.py",
+    "ortho_clean.py",
     "camera_detect.py",
     "install.py",
     "check_install.py",
