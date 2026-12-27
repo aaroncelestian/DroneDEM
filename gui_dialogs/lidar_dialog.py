@@ -21,14 +21,14 @@ class LidarWorker(QThread):
 
     def __init__(self, run, source=None, download=False):
         super().__init__()
-        self.run = Path(run)
+        self.folder = Path(run)
         self.source = Path(source) if source else None
         self.download = download
 
     def run(self):
         try:
             result = import_lidar(
-                self.run, source=self.source, download=self.download,
+                self.folder, source=self.source, download=self.download,
                 log=self.log_message.emit)
             self.finished_ok.emit(result)
         except Exception as error:

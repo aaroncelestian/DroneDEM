@@ -22,7 +22,7 @@ class ExportWorker(QThread):
 
     def __init__(self, run, destination, keys, kinds):
         super().__init__()
-        self.run = Path(run)
+        self.folder = Path(run)
         self.destination = Path(destination)
         self.keys = list(keys)
         self.kinds = list(kinds)
@@ -30,7 +30,7 @@ class ExportWorker(QThread):
     def run(self):
         try:
             written = export_maps(
-                self.run, self.destination, keys=self.keys, kinds=self.kinds,
+                self.folder, self.destination, keys=self.keys, kinds=self.kinds,
                 log=self.log_message.emit)
             self.finished_ok.emit([str(path) for path in written])
         except Exception as error:
