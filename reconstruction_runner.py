@@ -262,6 +262,8 @@ def product_tables(project: Path) -> list:
         path = project / relative
         if path.exists():
             found.append((label, path))
+    for path in sorted((project / "results" / "detail").glob("*/check.json")):
+        found.append((f"{path.parent.name} high-resolution check", path))
     return found
 
 
@@ -273,17 +275,67 @@ def check_summary(result: dict) -> str:
         f"({result['placed_fraction']:.1%}), error {result['reprojection_error_px']} px.",
         f"Horizontal residual median: {result['horizontal_residual_median_m']} m.",
     ]
+    lines.extend(_camera_summary(result))
     dsm = result.get("dsm")
     if dsm:
         lines.append(f"DSM {dsm['resolution_m']} m cells, "
                      f"{dsm['elevation_p1_m']} to {dsm['elevation_p99_m']} m, "
                      f"interior holes {dsm['interior_hole_fraction']:.1%}.")
-    terrain = result.get("against_usgs")
-    if terrain:
-        lines.append(f"Against reference terrain: median {terrain['median_m']} m, "
-                     f"spread {terrain['spread_m']} m, "
-                     f"bend and tilt {terrain['bend_and_tilt_m']} m.")
+    lines.extend(_terrain_summary(result.get("against_usgs")))
+    for detail in (result.get("detail") or {}).values():
+        lines.append("")
+        lines.append(detail_summary(detail))
     lines.append("Look over the maps for steps, holes and seams.")
+    return "\n".join(lines)
+
+
+def _camera_summary(result: dict) -> list:
+    lines = []
+    rmse = result.get("camera_rmse_m")
+    if rmse:
+        lines.append(f"Camera position RMSE: X {rmse['x']} m, Y {rmse['y']} m, Z {rmse['z']} m.")
+    ranges = result.get("camera_rmse_range_m")
+    if ranges:
+        lines.append("Best to worst flight: " + ", ".join(
+            f"{axis.upper()} {r['best']['rmse_m']} to {r['worst']['rmse_m']} m"
+            for axis, r in ranges.items()) + ".")
+    distances = result.get("distance_error_m")
+    if distances:
+        lines.append("Distance error RMSE: " + ", ".join(
+            f"{d['from_m']}{'-' + str(d['to_m']) if d['to_m'] else '+'} m {d['rmse_m']} m"
+            for d in distances) + ".")
+    return lines
+
+
+def _terrain_summary(terrain: Optional[dict]) -> list:
+    if not terrain:
+        return []
+    terrain_rmse = f"RMSE {terrain['rmse_m']} m, " if "rmse_m" in terrain else ""
+    lines = [f"Against reference terrain: median {terrain['median_m']} m, "
+             f"spread {terrain['spread_m']} m, {terrain_rmse}"
+             f"bend and tilt {terrain['bend_and_tilt_m']} m."]
+    tiles = terrain.get("tile_rmse_m")
+    if tiles:
+        lines.append(f"{tiles['tile_size_m']} m tiles: best RMSE {tiles['best']['rmse_m']} m, "
+                     f"worst {tiles['worst']['rmse_m']} m, "
+                     f"middle 80% {tiles['p10_m']} to {tiles['p90_m']} m.")
+    heights = terrain.get("height_difference_error_m")
+    if heights:
+        lines.append("Height difference error RMSE: " + ", ".join(
+            f"{h['separation_m']} m apart {h['rmse_m']} m" for h in heights) + ".")
+    return lines
+
+
+def detail_summary(detail: dict) -> str:
+    """Plain-language report of the errors for one high-resolution area."""
+    lines = [f"High-resolution area {detail['name']}: {detail['resolution_m']} m cells, "
+             f"seen by {detail['photos']} photos."]
+    lines.extend(_camera_summary(detail))
+    lines.extend(_terrain_summary(detail.get("against_usgs")))
+    scatter = detail.get("local_scatter")
+    if scatter:
+        lines.append(f"Local DSM scatter: {scatter['spread_m'] * 100:.1f} cm "
+                     f"over {scatter['window_m']} m.")
     return "\n".join(lines)
 
 
@@ -842,16 +894,159 @@ def terrain_reference(project: Path) -> Optional[Path]:
         return None
 
 
-def compare_with_terrain(project: Path) -> Optional[dict]:
-    """DTM minus reference terrain. A bend or tilt here means the model is warped."""
-    reference = terrain_reference(project)
-    if reference is None:
-        return None
-    data, _, bounds, _, _ = _read_raster(output_paths(project)["dtm"], 800)
+DISTANCE_BINS = (10, 30, 70, 150, 300, 600, 1000, 2000, 4000, 8000)
+HEIGHT_SEPARATIONS = (5, 10, 25, 50, 100, 200, 400, 800, 1600, 3200, 6400)
+TILE_SIZES = (5, 10, 20, 25, 50, 100)
+
+
+def _rmse(values) -> float:
+    return round(float(np.sqrt(np.mean(np.square(values)))), 2)
+
+
+def _spread(values) -> float:
+    return round(float(1.4826 * np.median(np.abs(values - np.median(values)))), 2)
+
+
+def _pair_errors(values) -> dict:
+    return {"pairs": int(values.size), "rmse_m": _rmse(values), "spread_m": _spread(values),
+            "p95_m": round(float(np.percentile(np.abs(values), 95)), 2)}
+
+
+def _xyz_rmse(residuals) -> dict:
+    return {axis: _rmse(residuals[:, i]) for i, axis in enumerate("xyz")}
+
+
+def camera_errors(given: dict, placed: dict) -> dict:
+    """How far the solved cameras sit from their input positions, overall and by flight.
+
+    Z includes the later terrain correction. Distance errors compare the spacing of pairs
+    of solved cameras with the spacing of their input GPS positions.
+    """
+    names = [n for n in placed if n in given]
+    if not names:
+        return {}
+    before = np.array([given[n]["position"] for n in names], dtype="float64")
+    after = np.array([placed[n]["center"] for n in names], dtype="float64")
+    flights = np.array([given[n]["flight"] for n in names])
+    residuals = after - before
+    by_flight = {str(f): {"photos": int((flights == f).sum()), **_xyz_rmse(residuals[flights == f])}
+                 for f in np.unique(flights)}
+    result = {"camera_rmse_m": _xyz_rmse(residuals), "camera_rmse_by_flight_m": by_flight}
+    ranked = [f for f, v in by_flight.items() if v["photos"] >= 10]
+    if len(ranked) > 1:
+        result["camera_rmse_range_m"] = {}
+        for axis in "xyz":
+            order = sorted(ranked, key=lambda f: by_flight[f][axis])
+            result["camera_rmse_range_m"][axis] = {
+                label: {"flight": f, "rmse_m": by_flight[f][axis], "photos": by_flight[f]["photos"]}
+                for label, f in (("best", order[0]), ("worst", order[-1]))}
+    result["distance_error_m"] = distance_errors(before[:, :2], after[:, :2])
+    return result
+
+
+def distance_errors(before: np.ndarray, after: np.ndarray) -> list:
+    """Error in the horizontal distance between pairs of cameras, by separation."""
+    count = len(before)
+    if count < 3:
+        return []
+    if count <= 1500:
+        i, j = np.triu_indices(count, 1)
+    else:
+        rng = np.random.default_rng(0)
+        i, j = rng.integers(0, count, (2, 1_000_000))
+        i, j = i[i != j], j[i != j]
+    spacing = np.linalg.norm(before[i] - before[j], axis=1)
+    error = np.linalg.norm(after[i] - after[j], axis=1) - spacing
+    found = []
+    for low, high in zip(DISTANCE_BINS, (*DISTANCE_BINS[1:], np.inf)):
+        chosen = error[(spacing >= low) & (spacing < high)]
+        if chosen.size >= 30:
+            found.append({"from_m": low, "to_m": None if np.isinf(high) else high,
+                          **_pair_errors(chosen)})
+    # The longest bin often holds only a few corner-to-corner pairs.
+    if len(found) > 1 and found[-1]["pairs"] < 0.01 * found[-2]["pairs"]:
+        found.pop()
+    return found
+
+
+def _terrain_gap(dtm: Path, reference: Path, max_side: int):
+    data, _, bounds, _, _ = _read_raster(dtm, max_side)
     rows, cols = np.indices(data.shape)
     x = bounds.left + (cols + 0.5) * (bounds.right - bounds.left) / data.shape[1]
     y = bounds.top - (rows + 0.5) * (bounds.top - bounds.bottom) / data.shape[0]
     gap = data.filled(np.nan) - sample_raster(reference, x.ravel(), y.ravel()).reshape(x.shape)
+    return gap, x, y, bounds
+
+
+def tile_errors(gap: np.ndarray, x: np.ndarray, y: np.ndarray, bounds) -> Optional[dict]:
+    """Best and worst vertical RMSE among square tiles that are at least half covered."""
+    ok = np.isfinite(gap)
+    cell_x = (bounds.right - bounds.left) / gap.shape[1]
+    cell_y = (bounds.top - bounds.bottom) / gap.shape[0]
+    extent = max(np.ptp(x[ok]), np.ptp(y[ok]))
+    size = max([s for s in TILE_SIZES if s <= extent / 4] or [TILE_SIZES[0]])
+    size = max(size, round(5 * max(cell_x, cell_y)))
+    col = ((x[ok] - bounds.left) // size).astype(int)
+    row = ((y[ok] - bounds.bottom) // size).astype(int)
+    width = col.max() + 1
+    key = row * width + col
+    counts = np.bincount(key)
+    squares = np.bincount(key, weights=gap[ok] ** 2)
+    enough = np.flatnonzero(counts >= max(10, 0.5 * size * size / (cell_x * cell_y)))
+    if enough.size < 2:
+        return None
+    values = np.sqrt(squares[enough] / counts[enough])
+
+    def tile(index):
+        k = enough[index]
+        return {"rmse_m": round(float(values[index]), 2),
+                "easting": round(float(bounds.left + (k % width + 0.5) * size), 1),
+                "northing": round(float(bounds.bottom + (k // width + 0.5) * size), 1)}
+
+    low, middle, high = np.percentile(values, [10, 50, 90])
+    return {"tile_size_m": size, "tiles": int(values.size),
+            "best": tile(values.argmin()), "worst": tile(values.argmax()),
+            "p10_m": round(float(low), 2), "median_m": round(float(middle), 2),
+            "p90_m": round(float(high), 2)}
+
+
+def height_difference_errors(gap: np.ndarray, bounds, floor: float = 0.0) -> list:
+    """Error in the height difference between two points, by how far apart they are."""
+    rows, cols = np.nonzero(np.isfinite(gap))
+    cell_x = (bounds.right - bounds.left) / gap.shape[1]
+    cell_y = (bounds.top - bounds.bottom) / gap.shape[0]
+    reach = np.hypot(np.ptp(cols) * cell_x, np.ptp(rows) * cell_y)
+    rng = np.random.default_rng(0)
+    found = []
+    for separation in HEIGHT_SEPARATIONS:
+        if separation < max(floor, 2 * max(cell_x, cell_y)) or separation > 0.75 * reach:
+            continue
+        start = rng.integers(0, rows.size, 100_000)
+        angle = rng.uniform(0, 2 * np.pi, start.size)
+        r2 = np.round(rows[start] + separation * np.sin(angle) / cell_y).astype(int)
+        c2 = np.round(cols[start] + separation * np.cos(angle) / cell_x).astype(int)
+        inside = (r2 >= 0) & (r2 < gap.shape[0]) & (c2 >= 0) & (c2 < gap.shape[1])
+        error = gap[r2[inside], c2[inside]] - gap[rows[start[inside]], cols[start[inside]]]
+        error = error[np.isfinite(error)]
+        if error.size >= 100:
+            found.append({"separation_m": separation, **_pair_errors(error)})
+    return found
+
+
+def compare_with_terrain(project: Path, dtm: Optional[Path] = None) -> Optional[dict]:
+    """DTM minus reference terrain. A bend or tilt here means the model is warped."""
+    import rasterio
+
+    reference = terrain_reference(project)
+    if reference is None:
+        return None
+    with rasterio.open(reference) as src:
+        reference_cell = abs(src.res[0])
+    surface = Path(dtm) if dtm is not None else output_paths(project)["dtm"]
+    with rasterio.open(surface) as src:
+        extent = max(src.bounds.right - src.bounds.left, src.bounds.top - src.bounds.bottom)
+    matched = int(np.clip(round(extent / reference_cell), 1, 2000))
+    gap, x, y, bounds = _terrain_gap(surface, reference, 800 if dtm is None else matched)
     ok = np.isfinite(gap)
     if ok.sum() < 100:
         return None
@@ -864,10 +1059,91 @@ def compare_with_terrain(project: Path) -> Optional[dict]:
         keep = np.abs(rest) < 3 * 1.4826 * np.median(np.abs(rest[keep])) + 1e-6
     shape = terms @ fit
     middle = np.median(d)
-    return {"median_m": round(float(middle), 2),
-            "spread_m": round(float(1.4826 * np.median(np.abs(d - middle))), 2),
-            "bend_and_tilt_m": round(float(np.ptp(np.percentile(shape, [2, 98]))), 2),
-            "beyond_2m_fraction": round(float((np.abs(d - middle) > 2).mean()), 4)}
+    result = {"median_m": round(float(middle), 2),
+              "spread_m": round(float(1.4826 * np.median(np.abs(d - middle))), 2),
+              "rmse_m": _rmse(d),
+              "bend_and_tilt_m": round(float(np.ptp(np.percentile(shape, [2, 98]))), 2),
+              "beyond_2m_fraction": round(float((np.abs(d - middle) > 2).mean()), 4)}
+    tiles = tile_errors(gap, x, y, bounds)
+    if tiles:
+        result["tile_rmse_m"] = tiles
+    # Short separations need cells close to the reference terrain's own size.
+    fine, fine_bounds = gap, bounds
+    if dtm is None and matched > max(gap.shape):
+        fine, _, _, fine_bounds = _terrain_gap(surface, reference, matched)
+    if np.isfinite(fine).sum() >= 100:
+        result["height_difference_error_m"] = height_difference_errors(
+            fine, fine_bounds, floor=2 * reference_cell)
+    return result
+
+
+def local_scatter(dsm: Path, window_m: float = 1.5) -> Optional[dict]:
+    """Fine vertical noise of a DSM: spread of its residuals from a local median."""
+    import rasterio
+    from rasterio.windows import Window
+    from scipy.ndimage import distance_transform_edt, median_filter
+
+    with rasterio.open(dsm) as src:
+        resolution = abs(src.res[0])
+        window = max(3, int(round(window_m / resolution)) | 1)
+        if window > 61 or min(src.width, src.height) < 3 * window:
+            return None
+        side = min(max(5 * window, 150), src.width, src.height)
+        rng = np.random.default_rng(0)
+        residuals = []
+        for _ in range(40):
+            if len(residuals) == 8:
+                break
+            r0 = int(rng.integers(0, src.height - side + 1))
+            c0 = int(rng.integers(0, src.width - side + 1))
+            z = src.read(1, window=Window(c0, r0, side, side), masked=True)
+            z = z.astype("float64").filled(np.nan)
+            mask = np.isfinite(z)
+            if mask.mean() < 0.6:
+                continue
+            residual = z - median_filter(np.where(mask, z, np.nanmedian(z)), size=window)
+            use = distance_transform_edt(np.pad(mask, 1))[1:-1, 1:-1] > window // 2
+            if use.sum() >= 100:
+                residuals.append(residual[use])
+    if not residuals:
+        return None
+    values = np.concatenate(residuals)
+    return {"window_m": round(window * resolution, 2),
+            "spread_m": round(float(1.4826 * np.median(np.abs(values - np.median(values)))), 3)}
+
+
+def check_detail(project: Path, folder: Path, given: Optional[dict] = None,
+                 model: Optional[dict] = None) -> dict:
+    """The same kinds of errors for one high-resolution area, written beside its maps."""
+    import rasterio
+    from detail_rebuild import photos_seeing_region
+
+    project, folder = Path(project), Path(folder)
+    if given is None:
+        given = {p["name"]: p for p in json.loads(
+            (project / "cameras_in.json").read_text())["photos"]}
+    if model is None:
+        model = json.loads((project / "cameras.json").read_text())
+    dsm, dtm = folder / "dsm.tif", folder / "dtm.tif"
+    with rasterio.open(dsm) as src:
+        b = src.bounds
+        resolution = abs(src.res[0])
+    region = {"name": folder.name, "west": b.left, "south": b.bottom,
+              "east": b.right, "north": b.top}
+    names = photos_seeing_region(model["cameras"], model["offset"], model["ground_z"], region)
+    result = {"name": folder.name, "resolution_m": round(resolution, 3),
+              "size_m": [round(b.right - b.left, 1), round(b.top - b.bottom, 1)],
+              "photos": len(names),
+              **camera_errors(given, {n: model["cameras"][n] for n in names})}
+    if dtm.exists() and output_paths(project)["dtm"].exists():
+        result["against_usgs"] = compare_with_terrain(project, dtm)
+    result["local_scatter"] = local_scatter(dsm)
+    (folder / "check.json").write_text(json.dumps(result, indent=1))
+    return result
+
+
+def detail_folders(project: Path) -> list:
+    return sorted(p.parent for p in (Path(project) / "results" / "detail").glob("*/dsm.tif"))
 
 
 def check_results(project: Path) -> dict:
@@ -889,6 +1165,7 @@ def check_results(project: Path) -> dict:
         "reprojection_error_px": round(model["reprojection_error_px"], 3),
         "not_placed": sorted(set(given) - set(placed)),
         "horizontal_residual_median_m": round(float(np.hypot(table["x"], table["y"]).median()), 2),
+        **camera_errors(given, placed),
         "height_residual_by_flight_m": {
             str(f): {"photos": len(g), "median": round(float(g["z"].median()), 2),
                      "spread": round(float(g["z"].std(ddof=0)), 2)}
@@ -897,6 +1174,9 @@ def check_results(project: Path) -> dict:
     if outputs["dsm"].exists():
         result["dsm"] = dsm_summary(outputs["dsm"])
         result["against_usgs"] = compare_with_terrain(project)
+    details = detail_folders(project)
+    if details:
+        result["detail"] = {f.name: check_detail(project, f, given, model) for f in details}
     terrain = result.get("against_usgs")
     result["passes_numeric_checks"] = bool(
         result["placed_fraction"] >= 0.95 and result["reprojection_error_px"] <= 1.0

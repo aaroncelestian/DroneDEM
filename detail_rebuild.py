@@ -300,6 +300,7 @@ def rebuild_detail(project: Path, options: dict | None = None, log=print,
     products = project / "products"
     results.mkdir(parents=True, exist_ok=True)
     written = []
+    checks = {}
     dtm_cell = max(dem_cm / 100, 0.10)
     for index, region in enumerate(regions, 1):
         progress(55 + int(40 * (index - 1) / len(regions)), f"Gridding {region['name']}")
@@ -333,15 +334,28 @@ def rebuild_detail(project: Path, options: dict | None = None, log=print,
         written.append(_preview_ortho(
             ortho, products / f"detail_{region['name']}_orthomosaic.png",
             f"{region['name']} orthomosaic, {ortho_cm} cm"))
+        try:
+            checks[region["name"]] = runner.check_detail(project, folder, model=model)
+            log(runner.detail_summary(checks[region["name"]]))
+        except Exception as error:  # The maps are still usable without the check.
+            (folder / "check.json").unlink(missing_ok=True)
+            log(f"WARNING: could not check {region['name']}: {error}")
 
     overview = write_region_overview(project, regions, log=log)
     if overview:
         written.append(overview)
     save_regions(project, {"quality": quality, "dem_cm": dem_cm, "ortho_cm": ortho_cm,
                            "regions": regions, "photos": names})
+    survey_check = project / "check.json"
+    if survey_check.exists():
+        saved_check = json.loads(survey_check.read_text())
+        saved_check["detail"] = {
+            folder.name: json.loads((folder / "check.json").read_text())
+            for folder in runner.detail_folders(project) if (folder / "check.json").exists()}
+        survey_check.write_text(json.dumps(saved_check, indent=1))
     progress(100, "Highlighted areas rebuilt")
     return {"quality": quality, "photos": len(names), "regions": [r["name"] for r in regions],
-            "maps": [str(path) for path in written]}
+            "maps": [str(path) for path in written], "checks": checks}
 
 
 def terrain_reference(project: Path):

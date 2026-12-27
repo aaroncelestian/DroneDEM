@@ -237,6 +237,16 @@ Reconstruction runs are kept in `~/DroneDEM_runs/<name>/`:
   Copernicus GLO-30 or GLO-90. The reference sets the broad height and tilt; detail smaller
   than a photo's footprint comes from the photos.
 - Horizontal position relies on the drone's GPS and can be off by a metre or more.
+- `check.json` reports `camera_rmse_m`, the X, Y and Z RMSE of the solved cameras against their
+  input positions, and `against_usgs.rmse_m`, the vertical RMSE of the DTM against the reference
+  terrain. The camera Z value includes the terrain correction, so it mostly reflects barometer drift.
+- `camera_rmse_range_m` gives the best and worst flight for each axis, and `tile_rmse_m` gives
+  the best and worst vertical RMSE among square tiles of the map, with their locations.
+- `distance_error_m` compares distances between pairs of solved cameras with their GPS spacing.
+  `height_difference_error_m` compares height differences between pairs of points with the
+  reference terrain. Both are grouped by how far apart the points are.
+- Each high-resolution area gets the same checks in `results/detail/<name>/check.json`, using
+  the photos that see it, plus the local scatter of its DSM.
 - A calibrated lens is stored for the DJI Mini 4 Pro at 4032 x 2268. Other cameras are
   solved by COLMAP from the photos.
 - Surveys can sit at any latitude and longitude. Polar surveys use a polar projection.
