@@ -5,22 +5,37 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Install DroneDEM</title>
   <style>
-    body { margin: 0; background: #f3eee4; color: #243028; font-family: Palatino, Georgia, serif; line-height: 1.5; }
-    main { width: min(760px, calc(100% - 32px)); margin: 36px auto; background: #fffdf8; border: 1px solid #d8ccb8; border-radius: 16px; padding: 28px 30px; }
+    body {
+      margin: 0;
+      background: #f3eee4;
+      color: #243028;
+      font-family: Palatino, Georgia, serif;
+      line-height: 1.5;
+    }
+    main {
+      width: min(760px, calc(100% - 32px));
+      margin: 36px auto;
+      background: #fffdf8;
+      border: 1px solid #d8ccb8;
+      border-radius: 16px;
+      padding: 28px 30px;
+    }
     h1 { margin-top: 0; }
     li { margin-bottom: 10px; }
-    code { font-family: ui-monospace, Menlo, Consolas, monospace; }
+    code { font-family: ui-monospace, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+    p { overflow-wrap: anywhere; }
     .note { color: #5c675f; }
-    .mac, .windows { display: none; }
-    body.mac .mac, body.windows .windows { display: block; }
+    .steps-mac, .steps-windows { display: none; }
+    body[data-platform="mac"] .steps-mac,
+    body[data-platform="windows"] .steps-windows { display: block; }
   </style>
 </head>
-<body class="{{PLATFORM}}">
+<body data-platform="{{PLATFORM}}">
   <main>
     <h1>Install DroneDEM</h1>
     <p>This folder already contains the installer. You do not need Python or conda first. Keep an internet connection open, because setup downloads a private Python and OpenMVS.</p>
 
-    <div class="mac">
+    <div class="steps-mac">
       <ol>
         <li>Double-click <code>Install DroneDEM.command</code>. If macOS blocks it, right-click the file and choose Open.</li>
         <li>Leave the Terminal window open until the install check finishes.</li>
@@ -32,7 +47,7 @@
       <p><code>~/Applications/DroneDEM.app/Contents/Resources/venv/bin/python ~/Applications/DroneDEM.app/Contents/Resources/app/check_install.py --open</code></p>
     </div>
 
-    <div class="windows">
+    <div class="steps-windows">
       <ol>
         <li>Double-click <code>Install DroneDEM.bat</code>. If Windows warns about the file, choose More info, then Run anyway.</li>
         <li>Leave the Command Prompt window open until the install check finishes.</li>
