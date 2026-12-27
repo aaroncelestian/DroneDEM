@@ -202,8 +202,8 @@ class MapsTab(QWidget):
         self.profile_btn = QPushButton("Profiles")
         self.profile_btn.setToolTip("Add elevation profiles on the finished map.")
         self.profile_btn.clicked.connect(self.add_profiles)
-        self.pit_btn = QPushButton("Pits")
-        self.pit_btn.setToolTip("Place pits and trenches on the map.")
+        self.pit_btn = QPushButton("Feature")
+        self.pit_btn.setToolTip("Place features such as pits and trenches on the map.")
         self.pit_btn.clicked.connect(self.add_pits)
         self.detail_btn = QPushButton("High-res")
         self.detail_btn.setToolTip(
