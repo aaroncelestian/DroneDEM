@@ -101,6 +101,40 @@ class TopoWorker(QThread):
             self.failed.emit(str(error) or type(error).__name__)
 
 
+class FlythroughWorker(QThread):
+    """Renders fly-through videos of the orthomosaic and DEM."""
+
+    log_message = Signal(str)
+    progress_updated = Signal(int, str)
+    finished_ok = Signal(list)
+    stopped = Signal()
+    failed = Signal(str)
+
+    def __init__(self, run):
+        super().__init__()
+        self.folder = Path(run)
+        self.should_stop = False
+
+    def stop(self):
+        self.should_stop = True
+
+    def run(self):
+        try:
+            from flythrough import Stopped, build_flythrough
+        except Exception as error:
+            self.failed.emit(str(error) or type(error).__name__)
+            return
+        try:
+            written = build_flythrough(self.folder, log=self.log_message.emit,
+                                       progress=self.progress_updated.emit,
+                                       should_stop=lambda: self.should_stop)
+            self.finished_ok.emit([str(path) for path in written])
+        except Stopped:
+            self.stopped.emit()
+        except Exception as error:
+            self.failed.emit(str(error) or type(error).__name__)
+
+
 def _flatten(value, prefix=""):
     rows = []
     if isinstance(value, dict):
@@ -213,6 +247,11 @@ class MapsTab(QWidget):
         self.lidar_btn.setToolTip(
             "Import a USGS lidar DEM, or download 3DEP, and compare it with this survey.")
         self.lidar_btn.clicked.connect(self.import_lidar)
+        self.fly_btn = QPushButton("Fly-through")
+        self.fly_btn.setToolTip(
+            "Make 3D fly-through videos of the orthomosaic and the DEM. "
+            "The camera path and height exaggeration are chosen for you.")
+        self.fly_btn.clicked.connect(self.make_flythrough)
         self.export_btn = QPushButton("Export")
         self.export_btn.setToolTip(
             "Save preview pictures, full-resolution pictures and GIS files to a folder.")
@@ -221,7 +260,7 @@ class MapsTab(QWidget):
         self.open_btn.setToolTip("Open the current run folder.")
         self.open_btn.clicked.connect(self.open_run)
         for button in (self.relief_btn, self.bare_btn, self.topo_btn, self.profile_btn, self.pit_btn,
-                       self.detail_btn, self.lidar_btn, self.export_btn, self.open_btn):
+                       self.detail_btn, self.lidar_btn, self.fly_btn, self.export_btn, self.open_btn):
             button.setMinimumHeight(36)
             controls.addWidget(button)
         controls.addStretch()
@@ -269,6 +308,16 @@ class MapsTab(QWidget):
         self.stack.addWidget(self.preview)
         self.stack.addWidget(self.table)
         self.stack.addWidget(self.log_view)
+        self.video_page = QWidget()
+        video_layout = QVBoxLayout(self.video_page)
+        video_layout.setContentsMargins(0, 0, 0, 0)
+        self.video_still = ZoomPanView(placeholder="Fly-through preview")
+        video_layout.addWidget(self.video_still, 1)
+        self.play_btn = QPushButton("Play video")
+        self.play_btn.setMinimumHeight(36)
+        self.play_btn.clicked.connect(self.play_video)
+        video_layout.addWidget(self.play_btn, 0, Qt.AlignLeft)
+        self.stack.addWidget(self.video_page)
         splitter.addWidget(self.stack)
         splitter.setSizes([240, 700])
         layout.addWidget(splitter, 1)
@@ -364,11 +413,12 @@ class MapsTab(QWidget):
         self.map_list.clear()
         maps = runner.product_maps(folder) if folder.is_dir() else []
         tables = runner.product_tables(folder) if folder.is_dir() else []
+        videos = runner.product_videos(folder) if folder.is_dir() else []
         self.items = [("map", label, path) for label, path in maps]
+        self.items.extend(("video", label, path) for label, path in videos)
         self.items.extend(("table", label, path) for label, path in tables)
         for kind, label, _ in self.items:
-            prefix = "Map" if kind == "map" else "Table"
-            self.map_list.addItem(f"{prefix}: {label}")
+            self.map_list.addItem(f"{kind.capitalize()}: {label}")
         self.map_list.blockSignals(False)
         ready = bool(self.items)
         self.relief_btn.setEnabled((folder / "results" / "dsm_filled.tif").exists())
@@ -380,6 +430,10 @@ class MapsTab(QWidget):
         self.pit_btn.setEnabled(surface_ready)
         self.detail_btn.setEnabled(surface_ready)
         self.lidar_btn.setEnabled(surface_ready)
+        flying = isinstance(self.worker, FlythroughWorker) and self.worker.isRunning()
+        has_dem = any((folder / "results" / name).exists()
+                      for name in ("dsm_filled.tif", "dtm_filled.tif", "dsm.tif", "dtm.tif"))
+        self.fly_btn.setEnabled(not self.worker.should_stop if flying else has_dem)
         self.export_btn.setEnabled(ready)
         self.open_btn.setEnabled(folder.is_dir())
         if ready:
@@ -428,6 +482,15 @@ class MapsTab(QWidget):
                 fit = (not keep_view) or previous_path != path or self.preview.image_size() is None
                 self.preview.set_pixmap(pixmap, fit=fit)
             self.stack.setCurrentWidget(self.preview)
+            return
+        if kind == "video":
+            self.stack.setCurrentWidget(self.video_page)
+            pixmap = QPixmap(str(path.with_suffix(".jpg")))
+            if pixmap.isNull():
+                self.video_still.show_message(path.name)
+            else:
+                self.video_still.set_pixmap(pixmap, fit=True)
+            self.play_btn.setToolTip(f"Open {path.name} in your video player.")
             return
         headers, content = load_table(path)
         if headers is None:
@@ -521,6 +584,65 @@ class MapsTab(QWidget):
         self.reload_maps()
         self.status_label.setText(message.splitlines()[0])
         QMessageBox.critical(self, "Topographic map failed", message)
+
+    def make_flythrough(self):
+        if isinstance(self.worker, FlythroughWorker) and self.worker.isRunning():
+            self.worker.stop()
+            self.fly_btn.setEnabled(False)
+            self.status_label.setText("Stopping the fly-through...")
+            return
+        folder = self.run_folder()
+        if not folder.is_dir():
+            QMessageBox.warning(self, "No run", "Choose a finished reconstruction run.")
+            return
+        if self.busy():
+            return
+        self.fly_btn.setText("Stop fly-through")
+        self.status_label.setText("Making fly-through videos...")
+        self.progress_updated.emit(1, "Making fly-through videos")
+        self.worker = FlythroughWorker(folder)
+        self.worker.log_message.connect(self.log_message.emit)
+        self.worker.progress_updated.connect(self.on_flythrough_progress)
+        self.worker.finished_ok.connect(self.on_flythrough_done)
+        self.worker.stopped.connect(self.on_flythrough_stopped)
+        self.worker.failed.connect(self.on_flythrough_failed)
+        self.worker.start()
+
+    def on_flythrough_progress(self, percent, text):
+        self.progress_updated.emit(percent, text)
+        if not getattr(self.worker, "should_stop", False):
+            self.status_label.setText(f"{text}... {percent}%")
+
+    def _end_flythrough(self):
+        self.worker.wait()
+        self.fly_btn.setText("Fly-through")
+        self.progress_updated.emit(-1, "")
+        self.reload_maps()
+
+    def on_flythrough_done(self, written):
+        self._end_flythrough()
+        for row, (kind, _, _) in enumerate(self.items):
+            if kind == "video":
+                self.map_list.setCurrentRow(row)
+                break
+        folder = Path(written[0]).parent if written else self.run_folder() / "products"
+        self.status_label.setText(f"Fly-through videos are ready in {folder}")
+        self.log_message.emit("Fly-through finished")
+
+    def on_flythrough_stopped(self):
+        self._end_flythrough()
+        self.status_label.setText("Fly-through stopped.")
+        self.log_message.emit("Fly-through stopped")
+
+    def on_flythrough_failed(self, message):
+        self._end_flythrough()
+        self.status_label.setText(message.splitlines()[0])
+        QMessageBox.critical(self, "Fly-through failed", message)
+
+    def play_video(self):
+        row = self.map_list.currentRow()
+        if 0 <= row < len(self.items) and self.items[row][0] == "video":
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.items[row][2])))
 
     def add_profiles(self):
         folder = self.run_folder()

@@ -70,7 +70,8 @@ open <b>Help &gt; Camera settings</b> for each field.</p>
 <h3>5 Maps</h3>
 <p>Review hillshade, orthomosaic and comparison maps. Short buttons have
 hover tips. <b>Lidar</b> imports a USGS DEM for comparison. <b>High-res</b>
-rebuilds highlighted areas at a finer point-cloud quality. <b>Export</b>
+rebuilds highlighted areas at a finer point-cloud quality. <b>Fly-through</b>
+makes 3D videos of the orthomosaic and the DEM automatically. <b>Export</b>
 saves pictures and GIS files.</p>
 
 <h3>Accuracy</h3>
@@ -78,6 +79,11 @@ saves pictures and GIS files.</p>
 Elevations are tied to reference terrain. This is useful for landforms and
 relative change. It is not a substitute for ground control if you need
 survey-grade heights.</p>
+
+<h3>Updates</h3>
+<p>Open <b>Help &gt; Check for Updates</b> to see whether a newer release is
+on GitHub. An installed copy can download that package and start the
+installer. A source checkout is left unchanged.</p>
 """
 
 

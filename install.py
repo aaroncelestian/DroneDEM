@@ -25,6 +25,9 @@ import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from version import VERSION
 VENV = HERE / ".venv"
 OPENMVS = HERE / ".openmvs"
 PYTHON_RELEASE = "20261215"
@@ -49,9 +52,12 @@ APP_SOURCES = (
     "topo_transects.py",
     "pit_map.py",
     "topo_map.py",
+    "flythrough.py",
     "camera_detect.py",
     "install.py",
     "check_install.py",
+    "updater.py",
+    "version.py",
     "requirements.txt",
     "README.md",
     "LICENSE",
@@ -233,15 +239,15 @@ def write_macos_app(app: Path, resources: Path) -> None:
     if icon.exists():
         shutil.copy2(icon, app / "Contents" / "Resources" / "DroneDEM.icns")
     (app / "Contents" / "Info.plist").write_text(
-        """<?xml version="1.0" encoding="UTF-8"?>
+        f"""<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
   <key>CFBundleName</key><string>DroneDEM</string>
   <key>CFBundleDisplayName</key><string>DroneDEM</string>
   <key>CFBundleIdentifier</key><string>com.dronedem.app</string>
-  <key>CFBundleVersion</key><string>1.1.0</string>
-  <key>CFBundleShortVersionString</key><string>1.1.0</string>
+  <key>CFBundleVersion</key><string>{VERSION}</string>
+  <key>CFBundleShortVersionString</key><string>{VERSION}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleExecutable</key><string>DroneDEM</string>
   <key>CFBundleIconFile</key><string>DroneDEM</string>

@@ -9,6 +9,7 @@ Typical use:
     python reconstruction_runner.py products pilot
     python reconstruction_runner.py export full --out ~/Desktop/full_maps
     python reconstruction_runner.py lidar full --file usgs_dem.tif
+    python reconstruction_runner.py flythrough full
 
 Presets: pilot (94-photo test block), flight_offset (flights 1 and 4), full.
 """
@@ -236,6 +237,19 @@ PRODUCT_TABLES = (
     ("Pits", "products/pits_latlong.csv"),
     ("Run log", "log.txt"),
 )
+
+
+PRODUCT_VIDEOS = (
+    ("Orthomosaic fly-through", "products/flythrough_orthomosaic.mp4"),
+    ("DEM fly-through", "products/flythrough_dem.mp4"),
+)
+
+
+def product_videos(project: Path) -> list:
+    """Existing fly-through videos in a run folder, as (label, path) pairs."""
+    project = Path(project)
+    return [(label, project / relative) for label, relative in PRODUCT_VIDEOS
+            if (project / relative).exists()]
 
 
 def product_tables(project: Path) -> list:
@@ -1080,7 +1094,7 @@ def _cells_in_quad(quad: np.ndarray, cell: float) -> Iterable[tuple]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["status", "prepare", "run", "check", "products", "detail", "export", "lidar"])
+    parser.add_argument("action", choices=["status", "prepare", "run", "check", "products", "detail", "export", "lidar", "flythrough"])
     parser.add_argument("preset", nargs="?", choices=sorted(PRESETS), default="pilot")
     parser.add_argument("--name", help="project folder name (default: the preset name)")
     parser.add_argument("--runs-dir", type=Path, default=RUNS_DIR)
@@ -1141,6 +1155,12 @@ def main() -> int:
             except LidarError as error:
                 raise ReconstructionError(str(error)) from error
             print(json.dumps(result["lidar"], indent=1))
+        elif args.action == "flythrough":
+            from flythrough import build_flythrough
+            try:
+                build_flythrough(project, args.out, log=log)
+            except (FileNotFoundError, ValueError) as error:
+                raise ReconstructionError(str(error)) from error
         else:
             for path in make_products(project):
                 print(path)

@@ -18,7 +18,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 DIST = ROOT / "dist"
-VERSION = "1.1.0"
+sys.path.insert(0, str(ROOT))
+from version import VERSION
 PAYLOAD_NAMES = (
     "dem_gui_main.py",
     "dng_metadata_extractor.py",
@@ -38,9 +39,12 @@ PAYLOAD_NAMES = (
     "topo_transects.py",
     "pit_map.py",
     "topo_map.py",
+    "flythrough.py",
     "camera_detect.py",
     "install.py",
     "check_install.py",
+    "updater.py",
+    "version.py",
     "requirements.txt",
     "README.md",
     "LICENSE",

@@ -221,6 +221,12 @@ class DroneDEMMainWindow(QMainWindow):
         help_menu.addAction(camera_help_action)
 
         help_menu.addSeparator()
+
+        update_action = QAction("Check for Updates...", self)
+        update_action.triggered.connect(self.show_updates)
+        help_menu.addAction(update_action)
+
+        help_menu.addSeparator()
         
         about_action = QAction("About", self)
         about_action.triggered.connect(self.show_about)
@@ -337,12 +343,19 @@ class DroneDEMMainWindow(QMainWindow):
         from gui_dialogs.help_dialog import show_camera_help
         show_camera_help(self)
 
+    def show_updates(self):
+        from gui_dialogs.update_dialog import UpdateDialog
+        dialog = UpdateDialog(self)
+        dialog.quit_requested.connect(self.close)
+        dialog.exec()
+
     def show_about(self):
         """Show about dialog"""
         from PySide6.QtWidgets import QMessageBox
+        from version import VERSION
         QMessageBox.about(
             self, "About DroneDEM",
-            "DroneDEM\n\n"
+            f"DroneDEM {VERSION}\n\n"
             "Turn drone photos into a surface model, bare-ground model and orthomosaic.\n\n"
             "Workflow:\n"
             "1. Create a project and choose the photo folder\n"
@@ -437,8 +450,9 @@ def main():
     app.styleHints().setColorScheme(Qt.ColorScheme.Light)
     
     # Set application properties
+    from version import VERSION
     app.setApplicationName("DroneDEM")
-    app.setApplicationVersion("1.0")
+    app.setApplicationVersion(VERSION)
     app.setOrganizationName("DroneDEM Suite")
     icon_path = Path(__file__).parent / "assets" / "drone_icon.png"
     if icon_path.exists():

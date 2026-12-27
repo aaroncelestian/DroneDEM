@@ -9,6 +9,7 @@ A comprehensive PySide6 GUI application for processing drone imagery into Digita
 - **Flight Path Analysis**: Visualize and analyze drone flight patterns with comprehensive reporting
 - **Reconstruction**: Build a DSM, DTM and orthomosaic from the original photos with COLMAP and OpenMVS
 - **Maps**: Review hillshade, orthomosaic, coverage and slope-removed relief maps
+- **Fly-throughs**: Make 3D videos of the orthomosaic and DEM with one click
 - **Real-time Logging**: Monitor processing progress with detailed logging and status updates
 
 ## Workflow
@@ -119,6 +120,7 @@ DroneDEM/
 ├── tailings_volume.py           # Volume of the shoreline gravel tailings
 ├── pit_map.py                   # Lat/long map and PDF of the pits in the north field
 ├── topo_map.py                  # Topographic contour map from any DEM
+├── flythrough.py                # Automatic fly-through videos of the orthomosaic and DEM
 ├── gold_targets.py              # Gold assays, terrain and the drilling plan
 ├── _OldFiles/                   # Retired stitchers and tabs
 ├── requirements.txt             # Python dependencies
@@ -182,6 +184,9 @@ python reconstruction_runner.py lidar full --download
   set it, in metres or feet
 - Click **Lidar** to bring in a USGS DEM GeoTIFF, a folder of tiles, or a fresh 3DEP download.
   This updates the comparison maps. It does not rebuild the drone DEM.
+- Click **Fly-through** to make 3D videos of the orthomosaic and the DEM. The camera path and
+  height exaggeration are chosen from the survey. Select a video in the list and click
+  **Play video** to watch it
 - Click **Export** to save preview pictures, full-resolution pictures and GIS files to a folder
   you choose. File > Export Maps does the same thing
 - Hover a Maps button to see what it does
@@ -195,6 +200,8 @@ python reconstruction_runner.py export full --out ~/Desktop/full_maps
 python map_export.py ~/DroneDEM_runs/full --out ~/Desktop/full_maps --kind gis --map orthomosaic
 python import_lidar.py ~/DroneDEM_runs/full --file ~/Downloads/usgs_dem.tif
 python import_lidar.py ~/DroneDEM_runs/full --download
+python flythrough.py ~/DroneDEM_runs/full
+python reconstruction_runner.py flythrough full
 ```
 
 ### Output Files
@@ -214,6 +221,8 @@ Reconstruction runs are kept in `~/DroneDEM_runs/<name>/`:
 - **products/**: hillshade, coverage, orthomosaic and DTM-minus-reference-terrain maps
 - **products/topo_map.pdf**, **topo_map.png**, **contours.geojson**: the contour map and its lines for
   QGIS. Dashed contours cross gaps that were filled by estimate.
+- **products/flythrough_orthomosaic.mp4**, **flythrough_dem.mp4**: fly-through videos that follow
+  the same camera path
 - **check.json**, **log.txt**: check results and the full log
 
 ### Accuracy
@@ -233,7 +242,7 @@ Reconstruction runs are kept in `~/DroneDEM_runs/<name>/`:
 
 DroneDEM reads the camera make, model and focal length from the photos. A calibrated lens is stored for the DJI Mini 4 Pro. Other cameras can be saved from the Build tab, or COLMAP can estimate the lens from the photos.
 
-On the Build tab, **Help** beside the camera settings explains each field. The same notes are in **Help > Camera settings**. **Help > User Guide**, or F1, covers the full workflow.
+On the Build tab, **Help** beside the camera settings explains each field. The same notes are in **Help > Camera settings**. **Help > User Guide**, or F1, covers the full workflow. **Help > Check for Updates** asks GitHub whether a newer release is available. An installed copy can download that package and start the installer.
 
 - **Camera**: saved lens, or estimate the lens from the photos
 - **Sensor width** and **focal length**: set the starting focal length in pixels
