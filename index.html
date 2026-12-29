@@ -87,7 +87,7 @@
     <img src="assets/drone_icon.png" alt="DroneDEM contour map icon">
     <div>
       <h1>Install DroneDEM</h1>
-      <p class="lede">Download the package for this computer, run the installer, and let it check that Python, OpenMVS and the program files are in place.</p>
+      <p class="lede">DroneDEM runs on Apple Silicon Macs and 64-bit Windows PCs with Intel or AMD processors. Download the package for this computer, run the installer, and let it check that Python, OpenMVS and the program files are in place.</p>
     </div>
   </header>
 
@@ -105,7 +105,7 @@
     </section>
 
     <section class="card" id="mac-steps">
-      <h2>Mac steps</h2>
+      <h2>Apple Silicon Mac steps</h2>
       <ol class="steps">
         <li>Download <span class="mono">DroneDEM-1.1.0-macOS-arm64.zip</span> and unzip it.</li>
         <li>Open the unzipped folder and read <span class="mono">Install.html</span> if you want the same steps beside the files.</li>
@@ -113,11 +113,11 @@
         <li>Leave the Terminal window open. The installer downloads Python and OpenMVS, then runs the install check.</li>
         <li>When the check report opens and every row says Pass, open <strong>DroneDEM</strong> from your Applications folder.</li>
       </ol>
-      <p class="note">This package is for Apple Silicon Macs. The program is installed at <span class="mono">~/Applications/DroneDEM.app</span>.</p>
+      <p class="note">This package is for Apple Silicon Macs only. Intel Macs are not supported. The program is installed at <span class="mono">~/Applications/DroneDEM.app</span>.</p>
     </section>
 
     <section class="card hidden" id="windows-steps">
-      <h2>Windows steps</h2>
+      <h2>64-bit Windows steps</h2>
       <ol class="steps">
         <li>Download <span class="mono">DroneDEM-1.1.0-windows-x64.zip</span> and unzip it.</li>
         <li>Open the unzipped folder and read <span class="mono">Install.html</span> if you want the same steps beside the files.</li>
@@ -125,7 +125,7 @@
         <li>Leave the Command Prompt window open. The installer downloads Python and OpenMVS, then runs the install check.</li>
         <li>When the check report opens and every row says Pass, start <strong>DroneDEM</strong> from the Desktop shortcut.</li>
       </ol>
-      <p class="note">This package is for 64-bit Windows. The program is installed at <span class="mono">%LOCALAPPDATA%\DroneDEM</span>.</p>
+      <p class="note">This package is for 64-bit Windows on Intel or AMD processors. The program is installed at <span class="mono">%LOCALAPPDATA%\DroneDEM</span>.</p>
     </section>
 
     <section class="grid">
@@ -157,8 +157,9 @@
 
     <section class="card">
       <h2>If something fails</h2>
-      <p><strong>The download does not start.</strong> Open the <a href="https://github.com/aaroncelestian/DroneDEM/releases">GitHub releases</a> page and download the Mac or Windows zip from there.</p>
-      <p><strong>macOS says the file cannot be opened.</strong> Right-click <span class="mono">Install DroneDEM.command</span> and choose Open. Other Macs may also need a Developer ID signature and Apple notarization before Gatekeeper stays quiet.</p>
+      <p><strong>The download does not start.</strong> Open the <a href="https://github.com/aaroncelestian/DroneDEM/releases">GitHub releases</a> page and download the Apple Silicon Mac or 64-bit Windows zip from there.</p>
+      <p><strong>macOS says the file cannot be opened.</strong> Right-click <span class="mono">Install DroneDEM.command</span> and choose Open. Other Apple Silicon Macs may also need a Developer ID signature and Apple notarization before Gatekeeper stays quiet.</p>
+      <p><strong>This Mac has an Intel chip.</strong> The Mac installer is for Apple Silicon only. Use an Apple Silicon Mac, or a 64-bit Windows PC with an Intel or AMD processor.</p>
       <p><strong>Windows SmartScreen appears.</strong> Choose More info, then Run anyway.</p>
       <p><strong>The installer stops during a download.</strong> Check the internet connection and run the installer again. It reuses files that already downloaded.</p>
       <p><strong>The check report shows Fail.</strong> Read the detail column, then run the installer again. To repeat only the check:</p>
@@ -175,24 +176,24 @@
     const packages = {
       mac: {
         pill: "This computer looks like a Mac",
-        title: "Download the Mac package",
-        note: "Apple Silicon Macs can use this installer. It needs an internet connection and writes DroneDEM into your Applications folder.",
+        title: "Download the Apple Silicon Mac package",
+        note: "This installer is for Apple Silicon Macs only. Intel Macs are not supported. It needs an internet connection and writes DroneDEM into your Applications folder.",
         href: "https://github.com/aaroncelestian/DroneDEM/releases/latest/download/DroneDEM-1.1.0-macOS-arm64.zip",
-        label: "Download for Mac",
+        label: "Download for Apple Silicon Mac",
         other: "windows"
       },
       windows: {
         pill: "This computer looks like Windows",
-        title: "Download the Windows package",
-        note: "64-bit Windows can use this installer. It needs an internet connection and writes DroneDEM into your local AppData folder.",
+        title: "Download the 64-bit Windows package",
+        note: "64-bit Windows on Intel or AMD processors can use this installer. It needs an internet connection and writes DroneDEM into your local AppData folder.",
         href: "https://github.com/aaroncelestian/DroneDEM/releases/latest/download/DroneDEM-1.1.0-windows-x64.zip",
-        label: "Download for Windows",
+        label: "Download for 64-bit Windows",
         other: "mac"
       },
       other: {
         pill: "This computer is not Mac or Windows",
         title: "Choose a package",
-        note: "The standalone installers are for Apple Silicon Macs and 64-bit Windows.",
+        note: "The standalone installers are for Apple Silicon Macs and 64-bit Windows on Intel or AMD processors.",
         href: "https://github.com/aaroncelestian/DroneDEM",
         label: "Open the source code",
         other: "mac"
@@ -221,7 +222,7 @@
       document.getElementById("recheck-mac").classList.toggle("hidden", os === "windows");
       document.getElementById("recheck-windows").classList.toggle("hidden", os !== "windows");
       document.getElementById("switch-os").dataset.os = info.other;
-      document.getElementById("switch-os").textContent = info.other === "windows" ? "Show Windows steps" : "Show Mac steps";
+      document.getElementById("switch-os").textContent = info.other === "windows" ? "Show Windows steps" : "Show Apple Silicon Mac steps";
       if (os === "other") {
         document.getElementById("mac-steps").classList.remove("hidden");
         document.getElementById("windows-steps").classList.remove("hidden");
