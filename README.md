@@ -118,7 +118,7 @@ DroneDEM/
 ├── topo_transects.py            # DEM figure with profiles uphill from the shoreline
 ├── channel_relief.py            # Full-resolution colour images for finding old channels
 ├── tailings_volume.py           # Volume of the shoreline gravel tailings
-├── pit_map.py                   # Lat/long map and PDF of the pits in the north field
+├── pit_map.py                   # Lat/long map and PDF of placed features such as pits
 ├── topo_map.py                  # Topographic contour map from any DEM
 ├── ortho_clean.py               # Even out photo seams and fill gaps in the orthomosaic
 ├── flythrough.py                # Automatic fly-through videos of the orthomosaic and DEM

@@ -118,10 +118,10 @@ def catalog(project: Path) -> list[dict]:
     add(_item("profiles", "Elevation profiles",
               preview=products / "topo_transects.png",
               gis=[products / "topo_transects.csv"]))
-    add(_item("pits", "Pit map",
+    add(_item("pits", "Feature map",
               preview=products / "dem_pits_latlong.png",
               gis=[products / "pits_latlong.csv"]))
-    add(_item("pit_closeup", "Pit close-up",
+    add(_item("pit_closeup", "Feature close-up",
               preview=products / "dem_pits_closeup.png"))
     add(_item("detail_regions", "High-resolution areas",
               preview=products / "detail_regions.png"))

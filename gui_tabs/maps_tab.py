@@ -236,8 +236,8 @@ MAP_SECTIONS = {
     "Bare-ground relief": "Terrain products",
     "Topographic map": "Terrain products",
     "Elevation profiles": "Terrain products",
-    "Pit map": "Terrain products",
-    "Pit close-up": "Terrain products",
+    "Feature map": "Terrain products",
+    "Feature close-up": "Terrain products",
     "Coverage": "Checks and comparison",
     "Photo placement": "Checks and comparison",
     "Lidar hillshade": "Checks and comparison",
@@ -938,11 +938,11 @@ class MapsTab(QWidget):
         if dialog.exec():
             self.reload_maps()
             for row, (_, label, _) in enumerate(self.items):
-                if label == "Pit map":
+                if label == "Feature map":
                     self.map_list.setCurrentRow(row)
                     break
-            self.status_label.setText("Pit map is ready.")
-            self.log_message.emit("Pit map finished")
+            self.status_label.setText("Feature map is ready.")
+            self.log_message.emit("Feature map finished")
 
     def import_lidar(self):
         folder = self.run_folder()

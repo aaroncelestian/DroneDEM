@@ -185,8 +185,8 @@ PRODUCT_MAPS = (
     ("Bare-ground relief", "products/bare_ground/channel_relief_overview.png"),
     ("Topographic map", "products/topo_map.png"),
     ("Elevation profiles", "products/topo_transects.png"),
-    ("Pit map", "products/dem_pits_latlong.png"),
-    ("Pit close-up", "products/dem_pits_closeup.png"),
+    ("Feature map", "products/dem_pits_latlong.png"),
+    ("Feature close-up", "products/dem_pits_closeup.png"),
 )
 
 
@@ -236,7 +236,7 @@ PRODUCT_TABLES = (
     ("Build steps", "steps.json"),
     ("Check results", "check.json"),
     ("Elevation profiles", "products/topo_transects.csv"),
-    ("Pits", "products/pits_latlong.csv"),
+    ("Features", "products/pits_latlong.csv"),
     ("Run log", "log.txt"),
 )
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Colour DEM with a latitude/longitude grid and user-placed pits.
+Colour DEM with a latitude/longitude grid and user-placed features such as pits.
 
 Usage: python pit_map.py [run folder]
 
-Reads products/pits.json from the run folder. Place the pits in the Maps tab.
+Reads products/pits.json from the run folder. Place the features in the Maps tab.
 
 Writes to <run folder>/products:
   dem_pits_latlong.pdf        page 1: whole survey, page 2: close-up with coordinates
@@ -14,6 +14,7 @@ Writes to <run folder>/products:
 
 from __future__ import annotations
 
+import csv
 import json
 import sys
 from pathlib import Path
@@ -26,6 +27,7 @@ import numpy as np
 import rasterio
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.colors import LightSource, LinearSegmentedColormap, Normalize
+from matplotlib.lines import Line2D
 from matplotlib.patheffects import withStroke
 from rasterio.enums import Resampling
 from rasterio.warp import transform
@@ -33,6 +35,58 @@ from rasterio.windows import from_bounds
 
 COLORS = LinearSegmentedColormap.from_list("land", plt.get_cmap("terrain")(np.linspace(0, 0.9, 256)))
 OUTLINE = [withStroke(linewidth=3, foreground="white")]
+
+# kind: (label, name prefix, colour, marker, measured as a hollow)
+FEATURE_KINDS = {
+    "pit": ("Pit", "P", "#d62728", "o", True),
+    "trench": ("Trench", "T", "#7b2cbf", "s", True),
+    "shaft": ("Shaft", "SH", "#8c1d40", "v", True),
+    "adit": ("Adit", "AD", "#a0522d", "<", False),
+    "spoil": ("Spoil pile", "SP", "#e07b00", "^", False),
+    "tailings": ("Tailings", "TL", "#b8860b", "h", False),
+    "channel": ("Channel", "CH", "#1f77b4", "D", False),
+    "pond": ("Pond", "PD", "#00838f", "p", False),
+    "outcrop": ("Outcrop", "OC", "#4d4d4d", "d", False),
+    "road": ("Road", "RD", "#5d4037", "X", False),
+    "structure": ("Structure", "ST", "#c2185b", "P", False),
+    "sample": ("Sample site", "S", "#2e7d32", "*", False),
+    "drill_hole": ("Drill hole", "DH", "#283593", "+", False),
+    "control": ("Control point", "CP", "#00695c", "x", False),
+    "feature": ("Feature", "F", "#000000", "o", False),
+    "point": ("Point", "PT", "#37474f", "o", False),
+    "marker": ("Marker", "M", "#6a1b9a", "^", False),
+    "location": ("Location", "L", "#01579b", "s", False),
+    "other": ("Other", "O", "#616161", "D", False),
+}
+
+
+def feature_kind(kind) -> tuple:
+    """Style of a feature type. Types typed in by the user get a generic style."""
+    kind = kind or "pit"
+    if kind in FEATURE_KINDS:
+        return FEATURE_KINDS[kind]
+    label = str(kind).replace("_", " ").strip() or "Feature"
+    prefix = "".join(word[0] for word in label.split()).upper()[:2] or "F"
+    return label[0].upper() + label[1:], prefix, "#000000", "o", False
+
+
+def kind_key(text: str) -> str:
+    """Stored key for a feature type chosen or typed by the user."""
+    text = text.strip()
+    for key, style in FEATURE_KINDS.items():
+        if text.lower() in (key, style[0].lower()):
+            return key
+    return text.lower().replace(" ", "_") or "feature"
+
+
+def next_name(features, kind) -> str:
+    """First unused default name for a feature type, such as P3."""
+    prefix = feature_kind(kind)[1]
+    taken = {f.get("name") for f in features}
+    number = 1
+    while f"{prefix}{number}" in taken:
+        number += 1
+    return f"{prefix}{number}"
 
 
 def read(path, bounds, cell):
@@ -161,7 +215,7 @@ def build_pit_map(run, pits, log=print):
     results, products = run / "results", run / "products"
     products.mkdir(parents=True, exist_ok=True)
     if not pits:
-        raise ValueError("Place at least one pit on the map first.")
+        raise ValueError("Place at least one feature on the map first.")
     dem = results / "dsm_filled.tif"
     if not dem.exists():
         dem = results / "dtm_filled.tif"
@@ -178,27 +232,37 @@ def build_pit_map(run, pits, log=print):
     measured = []
     terrain = _reference_terrain(results)
     for index, pit in enumerate(pits, 1):
-        name = pit.get("name") or f"P{index}"
-        kind = pit.get("kind", "pit")
-        east, north, depth = measure_pit(dem, float(pit["x"]), float(pit["y"]))
-        reference = np.nan
-        if terrain is not None:
-            reference = measure_pit(terrain, east, north, reach=5.0)[2]
+        kind = pit.get("kind") or "pit"
+        style = feature_kind(kind)
+        name = pit.get("name") or f"{style[1]}{index}"
+        east, north = float(pit["x"]), float(pit["y"])
+        depth = reference = np.nan
+        if style[4]:
+            east, north, depth = measure_pit(dem, east, north)
+            if terrain is not None:
+                reference = measure_pit(terrain, east, north, reach=5.0)[2]
         (lon,), (lat,) = transform(crs, "EPSG:4326", [east], [north])
         measured.append({
             "name": name, "kind": kind, "lat": lat, "lon": lon,
             "east": east, "north": north, "depth": depth, "reference": reference,
         })
-        log(f"{name}: {lat:.6f}, {lon:.6f}, depth {depth:.1f} m")
+        log(f"{name}: {lat:.6f}, {lon:.6f}" + (f", depth {depth:.1f} m" if style[4] else ""))
 
     table = products / "pits_latlong.csv"
-    with table.open("w") as handle:
-        handle.write("pit,kind,latitude,longitude,easting_m,northing_m,approx_depth_m,reference_depth_m\n")
+    with table.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle, lineterminator="\n")
+        writer.writerow(["pit", "kind", "latitude", "longitude", "easting_m", "northing_m",
+                         "approx_depth_m", "reference_depth_m"])
         for pit in measured:
-            handle.write(
-                f"{pit['name']},{pit['kind']},{pit['lat']:.6f},{pit['lon']:.6f},"
-                f"{pit['east']:.1f},{pit['north']:.1f},{pit['depth']:.1f},{pit['reference']:.1f}\n")
+            depths = [f"{v:.1f}" if np.isfinite(v) else "" for v in (pit["depth"], pit["reference"])]
+            writer.writerow([pit["name"], pit["kind"], f"{pit['lat']:.6f}", f"{pit['lon']:.6f}",
+                             f"{pit['east']:.1f}", f"{pit['north']:.1f}", *depths])
     (products / "pits.json").write_text(json.dumps({"pits": pits}, indent=1))
+
+    kinds = list(dict.fromkeys(pit["kind"] for pit in measured))
+    longest = max(len(pit["name"]) for pit in measured)
+    name_width = min(0.5, max(0.2, longest / (longest + 20)))
+    rest = (1 - name_width) / 2
 
     xs = [pit["east"] for pit in measured]
     ys = [pit["north"] for pit in measured]
@@ -206,8 +270,8 @@ def build_pit_map(run, pits, log=print):
     close = (min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad)
     pages = []
     for title, bounds, cell, detail, filename in (
-            ("Drone surface model with placed pits", whole, 0.5, False, "dem_pits_latlong.png"),
-            ("Placed pits", close, 0.25, True, "dem_pits_closeup.png")):
+            ("Drone surface model with placed features", whole, 0.5, False, "dem_pits_latlong.png"),
+            ("Placed features", close, 0.25, True, "dem_pits_closeup.png")):
         step, digits = _grid_step(bounds, crs)
         fig = plt.figure(figsize=(22, 17))
         ax = fig.add_axes([0.07, 0.07, 0.68, 0.87])
@@ -221,10 +285,10 @@ def build_pit_map(run, pits, log=print):
         scale_bar(ax, bounds, _scale_length(bounds))
         mid = 0.5 * (bounds[0] + bounds[2])
         for pit in measured:
-            is_pit = pit["kind"] != "trench"
-            ax.plot(pit["east"], pit["north"], marker="o" if is_pit else "s",
+            _, _, color, marker, _ = feature_kind(pit["kind"])
+            ax.plot(pit["east"], pit["north"], marker=marker,
                     ms=20 if detail else 9, mfc="none",
-                    mec="red" if is_pit else "purple", mew=2, zorder=4)
+                    mec=color, mew=2, zorder=4)
             left = pit["east"] > mid
             text = (f"{pit['name']}\n{pit['lat']:.5f}, {pit['lon']:.5f}" if detail
                     else pit["name"])
@@ -232,26 +296,32 @@ def build_pit_map(run, pits, log=print):
                         xytext=(-15 if left else 15, 0) if detail else (-7 if left else 7, 0),
                         textcoords="offset points",
                         ha="right" if left else "left", va="center", fontsize=12, weight="bold",
-                        color="darkred" if is_pit else "purple", path_effects=OUTLINE, zorder=5)
+                        color=color, path_effects=OUTLINE, zorder=5)
 
         side = fig.add_axes([0.77, 0.36, 0.22, 0.58])
         side.axis("off")
         table_artist = side.table(
             [[pit["name"], f"{pit['lat']:.5f}", f"{pit['lon']:.5f}"] for pit in measured],
-            colLabels=["Pit", "Latitude", "Longitude"], colWidths=[0.16, 0.4, 0.44],
+            colLabels=["Feature", "Latitude", "Longitude"], colWidths=[name_width, rest, rest],
             cellLoc="center", bbox=[0, 0, 1, 1])
         table_artist.auto_set_font_size(False)
-        table_artist.set_fontsize(14)
-        for (row, _), box in table_artist.get_celld().items():
+        table_artist.set_fontsize(14 if longest <= 12 else 12 if longest <= 20 else 10)
+        for (row, column), box in table_artist.get_celld().items():
             box.set_edgecolor("0.75")
             if row == 0:
                 box.set(facecolor="0.9")
                 box.set_text_props(weight="bold")
-        bar_ax = fig.add_axes([0.78, 0.28, 0.20, 0.018])
+            elif column == 0:
+                box.set_text_props(color=feature_kind(measured[row - 1]["kind"])[2], weight="bold")
+        bar_ax = fig.add_axes([0.78, 0.30, 0.20, 0.018])
         fig.colorbar(plt.cm.ScalarMappable(Normalize(low, high), COLORS), cax=bar_ax,
                      orientation="horizontal", extend="both", label="Elevation (m)")
-        fig.text(0.77, 0.21, "Coordinates: WGS84 decimal degrees.\n"
-                 "Circles: pits. Squares: trenches.\n"
+        handles = [Line2D([], [], ls="none", marker=feature_kind(k)[3], ms=10, mfc="none",
+                          mec=feature_kind(k)[2], mew=2, label=feature_kind(k)[0]) for k in kinds]
+        fig.legend(handles=handles, loc="upper left", bbox_to_anchor=(0.765, 0.25),
+                   ncol=2 if len(kinds) > 4 else 1, fontsize=12 if len(kinds) <= 10 else 9,
+                   frameon=False)
+        fig.text(0.77, 0.06, "Coordinates: WGS84 decimal degrees.\n"
                  "Gaps in photo coverage are filled with estimates.", fontsize=13, va="top")
         pages.append((fig, filename))
 
@@ -267,7 +337,7 @@ def main():
     run = Path(sys.argv[1]).expanduser() if len(sys.argv) > 1 else Path.home() / "DroneDEM_runs/full"
     pits = load_pits(run)
     if not pits:
-        raise SystemExit(f"No pits in {run / 'products' / 'pits.json'}. Place them in the Maps tab.")
+        raise SystemExit(f"No features in {run / 'products' / 'pits.json'}. Place them in the Maps tab.")
     build_pit_map(run, pits)
 
 
