@@ -44,6 +44,7 @@ from surface_products import _nearest_fill
 
 GEOMETRY_CELLS = 1600     # longest side of the terrain grid
 TEXTURE_CELLS = 4096      # longest side of the imagery draped on it
+MAX_SURVEY_CELLS = 20000  # longest side of the movie survey texture
 MARGIN = 0.6              # surrounding ground added on each side, as a share of the survey
 LANDSCAPE_MARGIN = 1.5    # wider surround when USGS lidar and imagery fill the gaps
 PATH_FILE = "flythrough_path.json"
@@ -166,6 +167,34 @@ def _grid(path, longest, margin=MARGIN):
 
 def _texture_grid(path, longest):
     return _grid(path, longest, margin=0.0)
+
+
+def _grid_gsd(path, gsd, margin=0.0):
+    """A fly-through grid with a chosen ground sample distance."""
+    with rasterio.open(path) as src:
+        left, bottom, right, top = src.bounds
+        crs = src.crs
+    span = max(right - left, top - bottom)
+    pad = margin * span
+    west, north = left - pad, top + pad
+    width_m, height_m = right - left + 2 * pad, top - bottom + 2 * pad
+    cell = float(gsd)
+    shape = (max(2, round(height_m / cell)), max(2, round(width_m / cell)))
+    return {"shape": shape, "cell": cell, "crs": crs, "transform": from_origin(west, north, cell, cell),
+            "width": shape[1] * cell, "height": shape[0] * cell,
+            "west": west, "south": north - shape[0] * cell,
+            "east": west + shape[1] * cell, "north": north,
+            "survey": (left, bottom, right, top)}
+
+
+def _survey_gsd(path, survey_span):
+    """Native product GSD, coarsened only when the survey would exceed the movie texture cap."""
+    with rasterio.open(path) as src:
+        native = abs(float(src.transform.a))
+    gsd = max(native, 1e-3)
+    if survey_span / gsd > MAX_SURVEY_CELLS:
+        gsd = survey_span / MAX_SURVEY_CELLS
+    return gsd
 
 
 def _placement(grid, texture_grid):
@@ -475,13 +504,18 @@ def _bilinear(grid, r, c):
 
 @njit(cache=True, nogil=True, parallel=True, fastmath=True)
 def _shade_frame(buffer, packed, offsets, shapes, placement, light, visibility, cell,
-                 right, up, forward, focal, sky_top, horizon, ground, fog):
+                 right, up, forward, focal, sky_top, horizon, ground, fog,
+                 fine_packed, fine_offsets, fine_shapes, fine_placement, fine_weight, use_fine):
     height, width = buffer.shape[0], buffer.shape[1]
     frame = np.empty((height, width, 3), np.uint8)
     texels = shapes[0, 1] / (placement[2] * cell)
     levels = offsets.shape[0]
+    fine_texels = fine_shapes[0, 1] / (fine_placement[2] * cell)
+    fine_levels = fine_offsets.shape[0]
+    fine_rows, fine_cols = fine_weight.shape
     for py in prange(height):
         colour = np.zeros(3, np.float32)
+        fine_colour = np.zeros(3, np.float32)
         for px in range(width):
             dx, dy = (px + 0.5 - width * 0.5) / focal, (height * 0.5 - py - 0.5) / focal
             rz = forward[2] + dx * right[2] + dy * up[2]
@@ -509,6 +543,22 @@ def _shade_frame(buffer, packed, offsets, shapes, placement, light, visibility, 
                 _sample(packed, offsets, shapes, low, u, v, colour, 1.0 - mix)
                 if mix > 0.0:
                     _sample(packed, offsets, shapes, low + 1, u, v, colour, mix)
+            if use_fine:
+                fu = (c + 0.5 - fine_placement[0]) / fine_placement[2]
+                fv = (r + 0.5 - fine_placement[1]) / fine_placement[3]
+                if 0.0 <= fu <= 1.0 and 0.0 <= fv <= 1.0:
+                    weight = _bilinear(fine_weight, fv * fine_rows - 0.5, fu * fine_cols - 0.5)
+                    if weight > 0.01:
+                        footprint = depth / focal * fine_texels / max(abs(rz), 0.25)
+                        lod = min(max(math.log2(max(footprint, 1e-6)) - 0.3, 0.0), fine_levels - 1.0)
+                        low = int(lod)
+                        mix = lod - low if low + 1 < fine_levels else 0.0
+                        fine_colour[:] = 0.0
+                        _sample(fine_packed, fine_offsets, fine_shapes, low, fu, fv, fine_colour, 1.0 - mix)
+                        if mix > 0.0:
+                            _sample(fine_packed, fine_offsets, fine_shapes, low + 1, fu, fv, fine_colour, mix)
+                        for k in range(3):
+                            colour[k] = fine_colour[k] * weight + colour[k] * (1.0 - weight)
             far = max(depth - fog, 0.0) / fog
             keep = _bilinear(visibility, r, c) * math.exp(-far * far)
             for k in range(3):
@@ -521,7 +571,8 @@ def _shade_frame(buffer, packed, offsets, shapes, placement, light, visibility, 
 class Terrain:
     """A height grid with draped imagery that can be drawn from any camera."""
 
-    def __init__(self, z, cell, texture, placement, light, visibility, span):
+    def __init__(self, z, cell, texture, placement, light, visibility, span,
+                 fine_texture=None, fine_placement=None, fine_weight=None):
         self.z = np.ascontiguousarray(z, np.float32)
         self.cell = float(cell)
         self.texture = np.ascontiguousarray(texture)
@@ -530,6 +581,18 @@ class Terrain:
         self.light = np.ascontiguousarray(light, np.float32)
         self.visibility = np.ascontiguousarray(visibility, np.float32)
         self.span = float(span)
+        if fine_texture is None:
+            self.fine_texture = None
+            self.fine_mips = _mips(np.zeros((1, 1, 3), np.uint8))
+            self.fine_placement = np.array([0.0, 0.0, 1.0, 1.0], np.float64)
+            self.fine_weight = np.zeros((1, 1), np.float32)
+            self.use_fine = 0
+        else:
+            self.fine_texture = np.ascontiguousarray(fine_texture)
+            self.fine_mips = _mips(self.fine_texture)
+            self.fine_placement = np.asarray(fine_placement, np.float64)
+            self.fine_weight = np.ascontiguousarray(fine_weight, np.float32)
+            self.use_fine = 1
 
     def render(self, eye, target, width, height, fov=FOV):
         eye = np.asarray(eye, np.float64)
@@ -545,7 +608,8 @@ class Terrain:
         buffer = _rasterize(screen, counts, cells, width, height, band)
         return _shade_frame(buffer, *self.mips, self.placement, self.light, self.visibility,
                             self.cell, right, up, forward, focal, SKY_TOP, SKY_HORIZON, GROUND,
-                            self.span * 1.8)
+                            self.span * 1.8, *self.fine_mips, self.fine_placement, self.fine_weight,
+                            self.use_fine)
 
 
 def surroundings(valid, cell, span):
@@ -860,14 +924,16 @@ def camera_from_shot(shot, scene, reach=None):
 def default_shot(scene):
     """A starting overview shot that looks toward the survey centre."""
     centre = scene["centre"]
+    span, length, breadth, relief = _metrics(scene)
     ground = float(_ground(scene["path_z"], scene["cell"], centre)[0])
-    elevation = ground / scene["exaggeration"] + scene["floor"] + 0.10 * scene["span"]
+    elevation = ground / scene["exaggeration"] + scene["floor"] + max(relief + 12.0, 0.08 * span)
     heading = yaw_to_heading(scene["heading"])
     radians = math.radians(heading)
-    back = 0.28 * scene["span"]
+    back = min(0.28 * span, 0.85 * _max_radius(scene))
+    xy = _clamp_xy(scene, [centre[0] - math.sin(radians) * back, centre[1] - math.cos(radians) * back])
     return {
-        "easting": float(centre[0] + scene["west"] - math.sin(radians) * back),
-        "northing": float(centre[1] + scene["south"] - math.cos(radians) * back),
+        "easting": float(xy[0] + scene["west"]),
+        "northing": float(xy[1] + scene["south"]),
         "elevation": float(elevation),
         "heading": float(heading),
         "pitch": 32.0,
@@ -904,8 +970,36 @@ def _along_across(scene):
     return along, across
 
 
-def _make_shot(scene, xy, height, heading, pitch, fov=58.0):
+def _metrics(scene):
+    """Survey size and relief, with fallbacks for older scene dictionaries."""
+    span = float(scene["span"])
+    length = float(scene.get("length", span))
+    breadth = float(scene.get("breadth", max(span * 0.7, 1.0)))
+    relief = float(scene.get("relief", max(8.0, 0.04 * span)))
+    return span, length, breadth, max(relief, 1.0)
+
+
+def _max_radius(scene):
+    """Largest camera offset from the survey centre that stays on the grid."""
+    centre = np.asarray(scene["centre"], np.float64)
+    grid = scene["grid"]
+    inset = max(float(scene["cell"]) * 3.0, 5.0)
+    return float(min(centre[0] - inset, centre[1] - inset,
+                     grid["width"] - centre[0] - inset, grid["height"] - centre[1] - inset))
+
+
+def _clamp_xy(scene, xy):
+    grid = scene["grid"]
+    inset = max(float(scene["cell"]) * 3.0, 5.0)
     xy = np.asarray(xy, np.float64)
+    return np.array([
+        float(np.clip(xy[0], inset, grid["width"] - inset)),
+        float(np.clip(xy[1], inset, grid["height"] - inset)),
+    ], np.float64)
+
+
+def _make_shot(scene, xy, height, heading, pitch, fov=58.0):
+    xy = _clamp_xy(scene, xy)
     return {
         "easting": float(xy[0] + scene["west"]),
         "northing": float(xy[1] + scene["south"]),
@@ -917,59 +1011,70 @@ def _make_shot(scene, xy, height, heading, pitch, fov=58.0):
 
 
 def cinematic_shots(scene, kind, features=None):
-    """Build a ready-made set of camera shots for one named scene."""
+    """Build a ready-made set of camera shots for one named scene.
+
+    Distances follow the survey length, width and relief, then stay inside the
+    loaded terrain so the same scenes work on small, large, flat or steep sites.
+    """
     kind = str(kind)
     centre = np.asarray(scene["centre"], np.float64)
-    span = float(scene["span"])
+    span, length, breadth, relief = _metrics(scene)
     along, across = _along_across(scene)
     axis = yaw_to_heading(scene["heading"])
+    diag = math.hypot(length, breadth)
+    reach = max(_max_radius(scene), 10.0)
 
     if kind == "overview":
-        radius = 0.42 * span
-        height = 0.16 * span
+        radius = min(0.52 * diag, 0.90 * reach)
+        height = max(relief + 25.0, 0.14 * diag)
         shots = []
         for index in range(8):
             theta = 2.0 * math.pi * index / 8.0
             xy = centre + radius * np.array([math.sin(theta), math.cos(theta)])
-            shots.append(_make_shot(scene, xy, height, _look_heading(xy, centre), 38.0, 56.0))
+            shots.append(_make_shot(scene, xy, height, _look_heading(xy, centre), 36.0, 56.0))
         return shots
 
     if kind == "lowfly":
-        height = max(16.0, 0.032 * span)
+        height = max(8.0, min(35.0, 8.0 + 0.18 * relief))
         shots = []
-        for step in (-0.46, -0.28, -0.08, 0.12, 0.32, 0.48):
-            xy = centre + along * step * span + across * 0.03 * span
-            look = xy + along * 0.22 * span
+        offset = 0.04 * breadth
+        look_ahead = max(25.0, 0.18 * length)
+        for step in np.linspace(-0.46 * length, 0.46 * length, 6):
+            xy = centre + along * step + across * offset
+            look = xy + along * look_ahead
             shots.append(_make_shot(scene, xy, height, _look_heading(xy, look), 16.0, 64.0))
         return shots
 
     if kind == "surveyor":
-        height = 0.09 * span
+        height = float(np.clip(0.06 * breadth + 0.25 * relief, 22.0, 180.0))
         shots = []
-        for step in (-0.40, -0.18, 0.04, 0.26, 0.44):
-            xy = centre + along * step * span
+        for step in np.linspace(-0.42 * length, 0.42 * length, 5):
+            xy = centre + along * step
             shots.append(_make_shot(scene, xy, height, axis, 58.0, 52.0))
         return shots
 
     if kind == "dramatic":
-        start = centre - along * 0.55 * span + across * 0.18 * span
-        drop = centre - along * 0.18 * span + across * 0.06 * span
-        skim = centre + along * 0.10 * span - across * 0.04 * span
-        rise = centre + along * 0.38 * span + across * 0.16 * span
-        finish = centre + along * 0.08 * span - across * 0.42 * span
+        high = max(relief + 20.0, 0.12 * diag)
+        mid = max(12.0, 0.35 * relief)
+        low = max(8.0, min(28.0, 8.0 + 0.15 * relief))
+        start = centre - along * 0.52 * length + across * 0.22 * breadth
+        drop = centre - along * 0.22 * length + across * 0.08 * breadth
+        skim = centre + along * 0.08 * length - across * 0.05 * breadth
+        rise = centre + along * 0.36 * length + across * 0.18 * breadth
+        finish = centre + along * 0.06 * length - across * min(0.38 * breadth, 0.80 * reach)
         return [
-            _make_shot(scene, start, 0.22 * span, _look_heading(start, centre), 28.0, 50.0),
-            _make_shot(scene, drop, 0.08 * span, _look_heading(drop, centre + along * 0.2 * span), 18.0, 62.0),
-            _make_shot(scene, skim, max(18.0, 0.035 * span), axis, 14.0, 68.0),
-            _make_shot(scene, rise, 0.12 * span, _look_heading(rise, centre), 32.0, 58.0),
-            _make_shot(scene, finish, 0.20 * span, _look_heading(finish, centre), 36.0, 54.0),
+            _make_shot(scene, start, high, _look_heading(start, centre), 28.0, 50.0),
+            _make_shot(scene, drop, mid, _look_heading(drop, centre + along * 0.2 * length), 18.0, 62.0),
+            _make_shot(scene, skim, low, axis, 14.0, 68.0),
+            _make_shot(scene, rise, mid, _look_heading(rise, centre), 32.0, 58.0),
+            _make_shot(scene, finish, high, _look_heading(finish, centre), 36.0, 54.0),
         ]
 
     if kind == "blimp":
-        height = 0.30 * span
+        height = float(np.clip(0.18 * diag + relief, 50.0, 600.0))
         shots = []
-        for step in (-0.28, -0.10, 0.08, 0.26):
-            xy = centre + along * step * span - across * 0.06 * span
+        for step in np.linspace(-0.28 * length, 0.28 * length, 4):
+            xy = centre + along * step - across * 0.05 * breadth
             shots.append(_make_shot(scene, xy, height, axis, 74.0, 48.0))
         return shots
 
@@ -977,19 +1082,28 @@ def cinematic_shots(scene, kind, features=None):
         chosen = [item for item in (features or []) if "x" in item and "y" in item]
         if not chosen:
             raise ValueError("Place features on the Maps tab, then choose the ones to fly past.")
+        points = [np.array([item["x"] - scene["west"], item["y"] - scene["south"]], np.float64)
+                  for item in chosen]
+        if len(points) > 1:
+            gaps = [float(np.linalg.norm(points[i] - points[i - 1])) for i in range(1, len(points))]
+            spacing = float(np.median(gaps))
+        else:
+            spacing = max(20.0, 0.08 * span)
+        stand = float(np.clip(0.40 * spacing, 10.0, 80.0))
+        height = max(8.0, min(40.0, 8.0 + 0.20 * relief))
         shots = []
-        first = np.array([chosen[0]["x"] - scene["west"], chosen[0]["y"] - scene["south"]])
-        approach = first - along * 0.22 * span + across * 0.10 * span
-        shots.append(_make_shot(scene, approach, 0.14 * span, _look_heading(approach, first), 34.0, 56.0))
-        for index, feature in enumerate(chosen):
-            target = np.array([feature["x"] - scene["west"], feature["y"] - scene["south"]])
+        first = points[0]
+        approach = first - along * max(stand * 2.5, 25.0) + across * stand
+        shots.append(_make_shot(scene, approach, max(height * 1.6, 16.0),
+                                _look_heading(approach, first), 34.0, 56.0))
+        for index, target in enumerate(points):
             side = across if index % 2 == 0 else -across
-            stand = target - along * 0.04 * span + side * 0.035 * span
-            shots.append(_make_shot(scene, stand, max(16.0, 0.030 * span),
-                                    _look_heading(stand, target), 26.0, 50.0))
-        last = np.array([chosen[-1]["x"] - scene["west"], chosen[-1]["y"] - scene["south"]])
-        leave = last + along * 0.16 * span + across * 0.12 * span
-        shots.append(_make_shot(scene, leave, 0.12 * span, _look_heading(leave, last), 32.0, 56.0))
+            stand_xy = target - along * 0.35 * stand + side * stand
+            shots.append(_make_shot(scene, stand_xy, height, _look_heading(stand_xy, target), 26.0, 50.0))
+        last = points[-1]
+        leave = last + along * max(stand * 2.0, 20.0) + across * stand
+        shots.append(_make_shot(scene, leave, max(height * 1.4, 14.0),
+                                _look_heading(leave, last), 32.0, 56.0))
         return shots
 
     raise ValueError(f"Unknown scene: {kind}")
@@ -1021,7 +1135,8 @@ def path_from_shots(shots, scene, frames):
     eye = np.column_stack([PchipInterpolator(distance, eyes[:, i])(sample) for i in range(3)])
     aim = np.column_stack([PchipInterpolator(distance, aims[:, i])(sample) for i in range(3)])
 
-    clearance = 0.08 * scene["span"]
+    _, _, _, relief = _metrics(scene)
+    clearance = max(6.0, 0.10 * relief) * float(scene["exaggeration"])
     ground = _ground(scene["path_z"], scene["cell"], eye[:, :2])
     lift = np.maximum(0.0, ground + clearance - eye[:, 2])
     window = max(3, frames // 12)
@@ -1058,6 +1173,48 @@ def _drape_landscape(rgb, seen, land_rgb, land_seen):
     fade = _feather(seen, 8.0)[..., None]
     out = rgb * fade + out * (1.0 - fade)
     return out.astype(np.float32), known
+
+
+def _fine_surface(path, fine_grid, fallback, grid):
+    """Read a DEM onto the survey texture grid, filling holes from the coarse surface."""
+    z = _heights(path, fine_grid)
+    missing = ~np.isfinite(z)
+    if missing.any():
+        z = np.where(missing, _on_texture(fallback, grid, fine_grid), z)
+    return z.astype(np.float32)
+
+
+def _fine_ortho_layer(ortho_path, surface_path, grid, surface, surface_valid, exaggeration,
+                      survey_span, log):
+    """Drape the survey orthomosaic at native resolution for movie rendering."""
+    with rasterio.open(ortho_path) as src:
+        ortho_span = max(src.bounds.right - src.bounds.left, src.bounds.top - src.bounds.bottom)
+    gsd = _survey_gsd(ortho_path, max(survey_span, ortho_span))
+    fine_grid = _grid_gsd(ortho_path, gsd, margin=0.0)
+    log(f"Survey orthomosaic texture {fine_grid['cell'] * 100:.1f} cm")
+    rgb, seen = _imagery(ortho_path, fine_grid)
+    seen &= _on_texture(surface_valid.astype(np.float32), grid, fine_grid) > 0.5
+    if seen.any():
+        rgb, seen = fill_gaps(rgb, seen)
+    fine_z = _fine_surface(surface_path, fine_grid, surface, grid)
+    shade = _shade(fine_z, fine_grid["cell"], exaggeration)
+    light = ground_light(fine_z, fine_grid["cell"], exaggeration)
+    texture = ortho_texture(rgb, seen, shade, light)
+    weight = _feather(seen, max(4.0, max(seen.shape) / 400.0))
+    return texture, _placement(grid, fine_grid), weight, fine_grid["cell"]
+
+
+def _fine_dem_layer(dem_path, grid, surface, surface_valid, exaggeration, survey_span, log):
+    """Shade the survey DEM at native resolution for movie rendering."""
+    gsd = _survey_gsd(dem_path, survey_span)
+    fine_grid = _grid_gsd(dem_path, gsd, margin=0.0)
+    log(f"Survey DEM texture {fine_grid['cell'] * 100:.1f} cm")
+    fine_z = _fine_surface(dem_path, fine_grid, surface, grid)
+    valid = np.isfinite(fine_z) & (_on_texture(surface_valid.astype(np.float32), grid, fine_grid) > 0.5)
+    light = ground_light(fine_z, fine_grid["cell"], exaggeration)
+    texture = dem_texture(fine_z, valid, fine_grid["cell"], light)
+    weight = _feather(valid, max(4.0, max(valid.shape) / 400.0))
+    return texture, _placement(grid, fine_grid), weight, fine_grid["cell"]
 
 
 def prepare_scene(run, filled=True, landscape=True, preview=False, high=False, log=print,
@@ -1154,9 +1311,18 @@ def prepare_scene(run, filled=True, landscape=True, preview=False, high=False, l
             fade_valid = surface_valid | dem_valid
             if landscape:
                 fade_valid = fade_valid | (_on_texture(seen, texture_grid, grid) > 0.5)
+            fine = (None, None, None)
+            if not preview:
+                check()
+                progress(6, "Draping the survey orthomosaic")
+                left, bottom, right, top = grid["survey"]
+                fine = _fine_ortho_layer(
+                    found["ortho"], surface_path, grid, surface, surface_valid, exaggeration,
+                    max(right - left, top - bottom), log)[:3]
             jobs.append(("orthomosaic", "Orthomosaic", Terrain(
                 surface_z, cell, texture, _placement(grid, texture_grid), light,
-                surroundings(fade_valid, cell, span), span)))
+                surroundings(fade_valid, cell, span), span,
+                fine_texture=fine[0], fine_placement=fine[1], fine_weight=fine[2])))
         del rgb
     check()
     progress(8, "Shading the DEM")
@@ -1172,9 +1338,19 @@ def prepare_scene(run, filled=True, landscape=True, preview=False, high=False, l
     light = ground_light(dem_surface, cell, exaggeration)
     texture = dem_texture(fine, fine_valid, dem_grid["cell"], _on_texture(light, grid, dem_grid))
     title = "Bare-ground DEM" if found["dtm"] else "Surface DEM"
+    dem_fine = (None, None, None)
+    if not preview:
+        check()
+        progress(9, "Shading the survey DEM")
+        left, bottom, right, top = grid["survey"]
+        dem_fine = _fine_dem_layer(
+            base, grid, dem_surface, dem_valid, exaggeration,
+            max(right - left, top - bottom), log)[:3]
     jobs.append(("dem", title, Terrain(dem_z, cell, texture, _placement(grid, dem_grid), light,
                                        surroundings(dem_valid if not landscape else fine_valid,
-                                                    cell, span), span)))
+                                                    cell, span), span,
+                                       fine_texture=dem_fine[0], fine_placement=dem_fine[1],
+                                       fine_weight=dem_fine[2])))
 
     scene = {
         "run": run,
@@ -1184,6 +1360,9 @@ def prepare_scene(run, filled=True, landscape=True, preview=False, high=False, l
         "south": grid["south"],
         "cell": cell,
         "span": span,
+        "length": length,
+        "breadth": breadth,
+        "relief": float(high - low),
         "floor": floor,
         "exaggeration": exaggeration,
         "path_z": path_z,

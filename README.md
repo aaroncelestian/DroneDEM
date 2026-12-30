@@ -204,10 +204,13 @@ python reconstruction_runner.py lidar full --download
   camera direction. Drag the preview to move the camera
 - The preview is drawn on the graphics card, so the camera stays live while you drag
 - Choose a ready-made scene: **Overview**, **Low fly**, **Surveyor**, **Dramatic**,
-  **Blimp**, or **Feature**. Feature flies past points placed on the Maps tab
+  **Blimp**, or **Feature**. Feature flies past points placed on the Maps tab.
+  The scenes scale to the survey length, width and relief
 - The orthomosaic under the preview shows the flight path and camera headings
-- Click **Add shot** for each camera position, then **Make movie**
-- Click **Export highest resolution** to write an 8K movie with a finer orthomosaic texture
+- Click **Add shot** for each camera position, then **Make movie**. The movie
+  drapes the survey orthomosaic at its own resolution, about 10 cm on a typical
+  filled run
+- Click **Export highest resolution** to write an 8K movie with that same survey texture
 - Click **Export** to save preview pictures, full-resolution pictures and GIS files to a folder
   you choose. File > Export Maps does the same thing
 - Hover a Maps button to see what it does
