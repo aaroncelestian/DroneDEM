@@ -45,8 +45,8 @@ If `python` is not found on Windows, try `py packaging\build_installer.py`.
 
 The packages are written to:
 
-- `dist/DroneDEM-1.1.0-macOS-arm64.zip`
-- `dist/DroneDEM-1.1.0-windows-x64.zip`
+- `dist/DroneDEM-1.2.0-macOS-arm64.zip`
+- `dist/DroneDEM-1.2.0-windows-x64.zip`
 
 **Install and run DroneDEM.** The finished installer does not need Python or conda already installed. It downloads a private Python, the Python packages, and OpenMVS, then checks the install.
 

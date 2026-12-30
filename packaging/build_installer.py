@@ -2,7 +2,7 @@
 """Build standalone DroneDEM zip packages.
 
     python3 packaging/build_installer.py
-    open dist/DroneDEM-1.1.0-macOS-arm64.zip
+    open dist/DroneDEM-1.2.0-macOS-arm64.zip
 """
 
 from __future__ import print_function
