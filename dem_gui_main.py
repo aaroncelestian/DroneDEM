@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QVBoxLayou
                                QMenuBar, QStatusBar, QSplitter, QFrame, QMessageBox)
 from PySide6.QtCore import Qt, QThread, QTimer, Signal, QSettings
 from PySide6.QtGui import QIcon, QFont, QPixmap, QAction
+from flythrough_gl import prepare_app_format
 
 # Import our custom tab widgets
 from gui_tabs.project_manager_tab import ProjectManagerTab
@@ -37,6 +38,7 @@ from gui_tabs.metadata_tab import MetadataExtractionTab
 from gui_tabs.streamlined_flight_analysis_tab import StreamlinedFlightAnalysisTab
 from gui_tabs.reconstruction_tab import ReconstructionTab
 from gui_tabs.maps_tab import MapsTab
+from gui_tabs.flythrough_tab import FlythroughTab
 
 class DroneDEMMainWindow(QMainWindow):
     """Main application window for DroneDEM processing suite"""
@@ -107,6 +109,9 @@ class DroneDEMMainWindow(QMainWindow):
 
         self.maps_tab = MapsTab(self)
         self.tab_widget.addTab(self.maps_tab, "5  Maps")
+
+        self.fly_tab = FlythroughTab(self)
+        self.tab_widget.addTab(self.fly_tab, "6  Fly-through")
         
         # Connect tab signals
         self.connect_tab_signals()
@@ -121,6 +126,9 @@ class DroneDEMMainWindow(QMainWindow):
         )
         self.reconstruction_tab.processing_completed.connect(
             self.maps_tab.show_run
+        )
+        self.reconstruction_tab.processing_completed.connect(
+            self.fly_tab.show_run
         )
         self.reconstruction_tab.build_started.connect(self.maps_tab.watch_run)
         self.reconstruction_tab.products_updated.connect(self.maps_tab.refresh_live)
@@ -362,7 +370,8 @@ class DroneDEMMainWindow(QMainWindow):
             "2. Extract GPS and camera metadata\n"
             "3. Check the flight path\n"
             "4. Build the DEM and orthomosaic\n"
-            "5. Review maps and make relief products\n\n"
+            "5. Review maps and make relief products\n"
+            "6. Place fly-through shots and make a movie\n\n"
             "This application uses COLMAP and OpenMVS. OpenMVS is licensed under AGPLv3.")
     
     def set_project_path(self, path):
@@ -384,6 +393,7 @@ class DroneDEMMainWindow(QMainWindow):
             self.flight_tab,
             self.reconstruction_tab,
             self.maps_tab,
+            self.fly_tab,
         ]
         
         for tab in tabs_with_settings:
@@ -438,12 +448,14 @@ class DroneDEMMainWindow(QMainWindow):
                 return
         self.reconstruction_tab.shutdown()
         self.maps_tab.shutdown()
+        self.fly_tab.shutdown()
         self.save_settings()
         event.accept()
 
 
 def main():
     """Main application entry point"""
+    prepare_app_format()
     app = QApplication(sys.argv)
     
     # The app's styling uses light backgrounds, so keep text dark when macOS is in dark mode

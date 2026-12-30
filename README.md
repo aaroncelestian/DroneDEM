@@ -9,7 +9,7 @@ A comprehensive PySide6 GUI application for processing drone imagery into Digita
 - **Flight Path Analysis**: Visualize and analyze drone flight patterns with comprehensive reporting
 - **Reconstruction**: Build a DSM, DTM and orthomosaic from the original photos with COLMAP and OpenMVS
 - **Maps**: Review hillshade, orthomosaic, coverage and slope-removed relief maps
-- **Fly-throughs**: Make 3D videos of the orthomosaic and DEM with one click
+- **Fly-throughs**: Place camera shots over the survey and make a smooth 3D movie
 - **Real-time Logging**: Monitor processing progress with detailed logging and status updates
 
 ## Workflow
@@ -19,6 +19,7 @@ A comprehensive PySide6 GUI application for processing drone imagery into Digita
 3. **Flight**: Check the flight path
 4. **Build**: Make a test block if you want a short check, then build the full survey
 5. **Maps**: Review the results and make relief maps
+6. **Fly-through**: Place camera shots and make a movie
 
 ## Installation
 
@@ -121,7 +122,9 @@ DroneDEM/
 ├── pit_map.py                   # Lat/long map and PDF of placed features such as pits
 ├── topo_map.py                  # Topographic contour map from any DEM
 ├── ortho_clean.py               # Even out photo seams and fill gaps in the orthomosaic
-├── flythrough.py                # Automatic fly-through videos of the orthomosaic and DEM
+├── flythrough.py                # Fly-through videos of the orthomosaic and DEM
+├── flythrough_gl.py             # GPU preview for the Fly-through tab
+├── landscape.py                 # USGS elevation and aerial imagery around a survey
 ├── gold_targets.py              # Gold assays, terrain and the drilling plan
 ├── _OldFiles/                   # Retired stitchers and tabs
 ├── requirements.txt             # Python dependencies
@@ -190,6 +193,17 @@ python reconstruction_runner.py lidar full --download
 - Click **Fly-through** to make 3D videos of the orthomosaic and the DEM. The camera path and
   height exaggeration are chosen from the survey. Select a video in the list and click
   **Play video** to watch it
+
+#### 6 Fly-through
+- Open the **Fly-through** tab and click **Load scene**
+- Leave **Use filled maps** on to use the gap-filled DEM. Those filled DEMs are written
+  during the build. The cleaned orthomosaic is used when it exists
+- Leave **Fill landscape with USGS lidar and aerial imagery** on to drape USGS 3DEP
+  elevation and NAIP aerial photography around the survey
+- Press **1** for XY translation, **2** for elevation, **3** for zoom or wide, and **4** for
+  camera direction. Drag the preview to move the camera
+- The preview is drawn on the graphics card, so the camera stays live while you drag
+- Click **Add shot** for each camera position, then **Make movie**
 - Click **Export** to save preview pictures, full-resolution pictures and GIS files to a folder
   you choose. File > Export Maps does the same thing
 - Hover a Maps button to see what it does
@@ -229,6 +243,9 @@ Reconstruction runs are kept in `~/DroneDEM_runs/<name>/`:
   with borrowed texture, so treat those areas as illustration
 - **products/flythrough_orthomosaic.mp4**, **flythrough_dem.mp4**: fly-through videos that follow
   the same camera path
+- **results/flythrough_path.json**: camera shots from the Fly-through tab
+- **results/landscape_dem.tif**, **landscape_naip.tif**: USGS elevation and aerial imagery
+  around the survey, used when the Fly-through tab fills the surrounding landscape
 - **check.json**, **log.txt**: check results and the full log
 
 ### Accuracy

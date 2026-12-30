@@ -128,7 +128,8 @@ class FlythroughWorker(QThread):
         try:
             written = build_flythrough(self.folder, log=self.log_message.emit,
                                        progress=self.progress_updated.emit,
-                                       should_stop=lambda: self.should_stop)
+                                       should_stop=lambda: self.should_stop,
+                                       shots=[])
             self.finished_ok.emit([str(path) for path in written])
         except Stopped:
             self.stopped.emit()

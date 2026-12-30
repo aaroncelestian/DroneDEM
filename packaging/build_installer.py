@@ -40,6 +40,8 @@ PAYLOAD_NAMES = (
     "pit_map.py",
     "topo_map.py",
     "flythrough.py",
+    "flythrough_gl.py",
+    "landscape.py",
     "ortho_clean.py",
     "camera_detect.py",
     "install.py",
