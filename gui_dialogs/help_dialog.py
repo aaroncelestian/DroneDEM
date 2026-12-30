@@ -79,10 +79,14 @@ saves pictures and GIS files.</p>
 <p>Load the finished run, then place camera shots. Press 1 for XY translation,
 2 for elevation, 3 for zoom or wide, and 4 for camera direction. Drag the preview
 to move the camera. The preview is drawn on the graphics card, so it stays live
-while you move. <b>Use filled maps</b>
+while you move. <b>Ready-made scene</b> can build Overview, Low fly, Surveyor,
+Dramatic, Blimp, or Feature shots. Feature uses the points placed on the Maps tab.
+The orthomosaic under the preview shows the path and camera headings.
+<b>Use filled maps</b>
 is on by default. Gap-filled DEMs are written during the build. The cleaned
 orthomosaic is used when it exists. <b>Fill landscape</b> adds USGS elevation
-and aerial imagery around the survey. Add at least two shots, then make the movie.</p>
+and aerial imagery around the survey. Add at least two shots, then make the movie.
+<b>Export highest resolution</b> writes an 8K movie with a finer orthomosaic texture.</p>
 
 <h3>Accuracy</h3>
 <p>Horizontal position follows the drone GPS and can be off by a metre or more.

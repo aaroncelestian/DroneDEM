@@ -7,16 +7,36 @@ import math
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import Qt, QMutex, QThread, QTimer, QUrl, QWaitCondition, Signal
-from PySide6.QtGui import QDesktopServices, QFont, QImage, QPixmap
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDoubleSpinBox, QFileDialog,
-                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QMessageBox,
-                               QPushButton, QRadioButton, QSpinBox, QSplitter,
+from PySide6.QtCore import QPointF, Qt, QMutex, QThread, QTimer, QUrl, QWaitCondition, Signal
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QImage, QPainter, QPen,
+                           QPixmap, QPolygonF)
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
+                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QMessageBox, QPushButton, QRadioButton, QSpinBox, QSplitter,
                                QVBoxLayout, QWidget)
 
 import reconstruction_runner as runner
 from flythrough_gl import TerrainGLView
 from gui_support import existing_run, run_slug
+
+
+def _ortho_preview(run, filled=True, longest=480):
+    """Read a small orthomosaic and its map bounds for the path display."""
+    from flythrough import sources
+    path = sources(run, filled=filled)["ortho"]
+    if path is None:
+        return None, None
+    import rasterio
+    with rasterio.open(path) as src:
+        scale = min(1.0, longest / max(src.width, src.height))
+        height = max(2, round(src.height * scale))
+        width = max(2, round(src.width * scale))
+        bands = [1, 2, 3] if src.count >= 3 else [1, 1, 1]
+        rgb = np.moveaxis(src.read(bands, out_shape=(3, height, width)), 0, -1)
+        if rgb.dtype != np.uint8:
+            peak = float(np.percentile(rgb, 99.5)) or 1.0
+            rgb = np.clip(rgb * (255.0 / peak), 0, 255).astype(np.uint8)
+        return np.ascontiguousarray(rgb), tuple(src.bounds)
 
 
 class SceneWorker(QThread):
@@ -103,13 +123,14 @@ class MovieWorker(QThread):
     stopped = Signal()
     failed = Signal(str)
 
-    def __init__(self, run, shots, filled, landscape, seconds):
+    def __init__(self, run, shots, filled, landscape, seconds, high=False):
         super().__init__()
         self.folder = Path(run)
         self.shots = shots
         self.filled = filled
         self.landscape = landscape
         self.seconds = seconds
+        self.high = high
         self.should_stop = False
 
     def stop(self):
@@ -117,12 +138,13 @@ class MovieWorker(QThread):
 
     def run(self):
         try:
-            from flythrough import Stopped, build_flythrough, save_path
+            from flythrough import HIGH_SIZE, MOVIE_SIZE, Stopped, build_flythrough, save_path
             save_path(self.folder, self.shots, self.filled, self.landscape, self.seconds)
             written = build_flythrough(
-                self.folder, seconds=self.seconds, log=self.log_message.emit,
-                progress=self.progress_updated.emit, should_stop=lambda: self.should_stop,
-                filled=self.filled, landscape=self.landscape, shots=self.shots)
+                self.folder, seconds=self.seconds, size=HIGH_SIZE if self.high else MOVIE_SIZE,
+                log=self.log_message.emit, progress=self.progress_updated.emit,
+                should_stop=lambda: self.should_stop, filled=self.filled,
+                landscape=self.landscape, shots=self.shots, high=self.high)
             self.finished_ok.emit([str(path) for path in written])
         except Stopped:
             self.stopped.emit()
@@ -183,6 +205,72 @@ class PreviewView(QLabel):
             self.mode_key.emit(int(event.text() or (key - Qt.Key_0)))
             return
         super().keyPressEvent(event)
+
+
+class PathMapView(QLabel):
+    """Orthomosaic map of the flight path and camera headings."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumHeight(150)
+        self.setAlignment(Qt.AlignCenter)
+        self.setStyleSheet("background: #1c2228; color: #d7dee6;")
+        self.setText("The flight path will appear here on the orthomosaic.")
+        self._base = None
+        self._bounds = None
+        self._draw = None
+
+    def set_ortho(self, rgb, bounds):
+        if rgb is None:
+            self._base = None
+            self._bounds = None
+            self.setText("No orthomosaic is available for the path map.")
+            return
+        height, width = rgb.shape[:2]
+        image = QImage(np.ascontiguousarray(rgb).data, width, height, 3 * width,
+                       QImage.Format_RGB888).copy()
+        self._base = QPixmap.fromImage(image)
+        self._bounds = bounds
+        self.setText("")
+
+    def show_path(self, shots, path_xy=None, features=None, current=None):
+        if self._base is None or self._bounds is None:
+            return
+        self._draw = (shots, path_xy, features, current)
+        canvas = self._base.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        painter = QPainter(canvas)
+        painter.setRenderHint(QPainter.Antialiasing)
+        left, bottom, right, top = self._bounds
+
+        def point(easting, northing):
+            x = (easting - left) / max(right - left, 1e-6) * canvas.width()
+            y = (top - northing) / max(top - bottom, 1e-6) * canvas.height()
+            return QPointF(x, y)
+
+        if path_xy is not None and len(path_xy) > 1:
+            painter.setPen(QPen(QColor(255, 214, 64), 2))
+            painter.drawPolyline(QPolygonF([point(x, y) for x, y in path_xy]))
+        for feature in features or []:
+            mark = point(feature["x"], feature["y"])
+            painter.setPen(QPen(QColor(220, 60, 60), 2))
+            painter.setBrush(QColor(220, 60, 60, 180))
+            painter.drawEllipse(mark, 4, 4)
+        for index, shot in enumerate(shots):
+            here = point(shot["easting"], shot["northing"])
+            heading = math.radians(shot["heading"])
+            tip = QPointF(here.x() + math.sin(heading) * 16, here.y() - math.cos(heading) * 16)
+            colour = QColor(80, 200, 255) if index == current else QColor(255, 255, 255)
+            painter.setPen(QPen(colour, 2))
+            painter.drawLine(here, tip)
+            painter.setBrush(colour)
+            painter.drawEllipse(here, 4, 4)
+        painter.end()
+        self.setPixmap(canvas)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._draw is not None:
+            self.show_path(*self._draw)
 
 
 class FlythroughTab(QWidget):
@@ -293,12 +381,34 @@ class FlythroughTab(QWidget):
             preview_layout.addWidget(view)
         self.cpu_preview.hide()
         self.gl_preview.failed.connect(self.on_gl_failed)
+        self.path_map = PathMapView()
+        preview_layout.addWidget(self.path_map)
         splitter.addWidget(preview_box)
         self.preview_box = preview_box
 
         side = QWidget()
         side_layout = QVBoxLayout(side)
         side_layout.setContentsMargins(8, 0, 0, 0)
+        side_layout.addWidget(QLabel("Ready-made scene"))
+        scene_row = QHBoxLayout()
+        self.scene_combo = QComboBox()
+        from flythrough import SCENE_KINDS
+        for key, label in SCENE_KINDS:
+            self.scene_combo.addItem(label, key)
+        self.scene_combo.currentIndexChanged.connect(self.on_scene_kind_changed)
+        self.build_scene_btn = QPushButton("Build scene")
+        self.build_scene_btn.clicked.connect(self.build_scene)
+        scene_row.addWidget(self.scene_combo, 1)
+        scene_row.addWidget(self.build_scene_btn)
+        side_layout.addLayout(scene_row)
+        self.scene_help = QLabel("Choose a scene, then build it. The shots stay editable.")
+        self.scene_help.setWordWrap(True)
+        side_layout.addWidget(self.scene_help)
+        self.feature_list = QListWidget()
+        self.feature_list.setMaximumHeight(110)
+        self.feature_list.hide()
+        side_layout.addWidget(self.feature_list)
+
         side_layout.addWidget(QLabel("Current camera"))
         self.easting = self._spin(-1e7, 1e7, 1.0, " m")
         self.northing = self._spin(-1e7, 1e7, 1.0, " m")
@@ -341,10 +451,14 @@ class FlythroughTab(QWidget):
         self.preview_btn.clicked.connect(self.preview_path)
         self.movie_btn = QPushButton("Make movie")
         self.movie_btn.clicked.connect(self.make_movie)
+        self.high_btn = QPushButton("Export highest resolution")
+        self.high_btn.setToolTip("Write an 8K movie with a finer orthomosaic texture.")
+        self.high_btn.clicked.connect(self.export_high)
         self.play_btn = QPushButton("Play movie")
         self.play_btn.clicked.connect(self.play_movie)
         side_layout.addWidget(self.preview_btn)
         side_layout.addWidget(self.movie_btn)
+        side_layout.addWidget(self.high_btn)
         side_layout.addWidget(self.play_btn)
         splitter.addWidget(side)
         splitter.setSizes([860, 280])
@@ -430,11 +544,14 @@ class FlythroughTab(QWidget):
 
     def _set_ready(self, ready):
         for widget in (self.add_btn, self.remove_btn, self.preview_btn, self.movie_btn,
+                       self.high_btn, self.build_scene_btn, self.scene_combo, self.feature_list,
                        self.easting, self.northing, self.elevation, self.heading, self.pitch,
                        self.fov, *self.mode_buttons):
             widget.setEnabled(ready)
-        movie = self.run_folder() / "products" / "flythrough_orthomosaic.mp4"
-        self.play_btn.setEnabled(movie.exists())
+        products = self.run_folder() / "products"
+        self.play_btn.setEnabled(any((products / name).exists() for name in (
+            "flythrough_orthomosaic_high.mp4", "flythrough_orthomosaic.mp4",
+            "flythrough_dem_high.mp4", "flythrough_dem.mp4")))
 
     def busy(self):
         return self.worker is not None and self.worker.isRunning()
@@ -476,7 +593,8 @@ class FlythroughTab(QWidget):
 
     def _preview_message(self, text):
         self.preview_hint.setText(text)
-        self.preview_hint.setGeometry(self.preview_box.rect())
+        self.preview_hint.setGeometry(self.gl_preview.geometry() if self._use_gl
+                                     else self.cpu_preview.geometry())
         self.preview_hint.show()
         self.preview_hint.raise_()
         self.cpu_preview.setText(text)
@@ -504,6 +622,8 @@ class FlythroughTab(QWidget):
             self.landscape_check.setChecked(bool(saved.get("landscape", True)))
             self.seconds.setValue(int(saved.get("seconds", 24)))
         self.refresh_shots()
+        self.refresh_features()
+        self.load_path_map()
         if self._use_gl:
             self.preview_hint.hide()
             self.gl_preview.set_scene(scene)
@@ -657,6 +777,93 @@ class FlythroughTab(QWidget):
             self.shot_list.addItem(
                 f"{index}.  {shot['elevation']:.0f} m   {shot['heading']:.0f}°   {shot['pitch']:.0f}°")
         self.shot_list.blockSignals(False)
+        self.refresh_path_map()
+
+    def on_scene_kind_changed(self):
+        kind = self.scene_combo.currentData()
+        notes = {
+            "overview": "A high circle around the whole survey, looking inward.",
+            "lowfly": "A low pass along the long axis of the survey, looking ahead.",
+            "surveyor": "A mapping pass that looks down along the survey.",
+            "dramatic": "A high start, a low pass, then a pull-back.",
+            "blimp": "A slow high drift, looking nearly straight down.",
+            "feature": "Fly past the features placed on the Maps tab.",
+        }
+        self.scene_help.setText(notes.get(kind, "Choose a scene, then build it."))
+        self.feature_list.setVisible(kind == "feature")
+        if kind == "feature":
+            self.refresh_features()
+
+    def refresh_features(self):
+        from pit_map import load_pits
+        self.feature_list.clear()
+        folder = self.run_folder()
+        for feature in load_pits(folder) if folder.is_dir() else []:
+            item = QListWidgetItem(f"{feature.get('name', 'Feature')}  ({feature.get('kind', 'feature')})")
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked)
+            item.setData(Qt.UserRole, feature)
+            self.feature_list.addItem(item)
+
+    def selected_features(self):
+        chosen = []
+        for row in range(self.feature_list.count()):
+            item = self.feature_list.item(row)
+            if item.checkState() == Qt.Checked:
+                chosen.append(item.data(Qt.UserRole))
+        return chosen
+
+    def build_scene(self):
+        if self.scene is None:
+            return
+        if self.shots:
+            reply = QMessageBox.question(
+                self, "Replace shots",
+                "Replace the current shots with this ready-made scene?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+            if reply != QMessageBox.Yes:
+                return
+        from flythrough import cinematic_shots, save_path
+        kind = self.scene_combo.currentData()
+        try:
+            shots = cinematic_shots(
+                self.scene, kind, self.selected_features() if kind == "feature" else None)
+        except ValueError as error:
+            QMessageBox.information(self, "Could not build the scene", str(error))
+            return
+        self.shots = shots
+        if kind in ("overview", "blimp"):
+            self.seconds.setValue(28)
+        elif kind == "feature":
+            self.seconds.setValue(min(60, max(16, 8 + 4 * len(shots))))
+        else:
+            self.seconds.setValue(24)
+        self.refresh_shots()
+        self.shot_list.setCurrentRow(0)
+        save_path(self.scene["run"], self.shots, self.filled_check.isChecked(),
+                  self.landscape_check.isChecked(), self.seconds.value())
+        self.status.setText(f"{self.scene_combo.currentText()} scene ready with {len(self.shots)} shots.")
+
+    def load_path_map(self):
+        rgb, bounds = _ortho_preview(self.run_folder(), self.filled_check.isChecked())
+        self.path_map.set_ortho(rgb, bounds)
+        self.refresh_path_map()
+
+    def refresh_path_map(self):
+        if self.scene is None:
+            return
+        path_xy = None
+        if len(self.shots) >= 1:
+            from flythrough import path_from_shots
+            eyes, _aims, _fovs = path_from_shots(self.shots, self.scene, max(16, len(self.shots) * 8))
+            path_xy = [(float(eye[0] + self.scene["west"]), float(eye[1] + self.scene["south"]))
+                       for eye in eyes]
+        current = self.shot_list.currentRow()
+        features = self.selected_features() if self.scene_combo.currentData() == "feature" else []
+        if not features:
+            from pit_map import load_pits
+            features = load_pits(self.run_folder())
+        self.path_map.show_path(self.shots, path_xy, features, current if current >= 0 else None)
 
     def add_shot(self):
         if self.scene is None:
@@ -667,6 +874,7 @@ class FlythroughTab(QWidget):
         from flythrough import save_path
         save_path(self.scene["run"], self.shots, self.filled_check.isChecked(),
                   self.landscape_check.isChecked(), self.seconds.value())
+        self.refresh_path_map()
         self.status.setText(f"{len(self.shots)} shots saved.")
 
     def remove_shot(self):
@@ -678,10 +886,12 @@ class FlythroughTab(QWidget):
                 from flythrough import save_path
                 save_path(self.scene["run"], self.shots, self.filled_check.isChecked(),
                           self.landscape_check.isChecked(), self.seconds.value())
+                self.refresh_path_map()
 
     def goto_shot(self, row):
         if 0 <= row < len(self.shots):
             self.apply_shot(self.shots[row])
+            self.refresh_path_map()
 
     def preview_path(self):
         if self.scene is None:
@@ -710,9 +920,16 @@ class FlythroughTab(QWidget):
         QTimer.singleShot(180, self._play_next_path_frame)
 
     def make_movie(self):
+        self._start_movie(high=False)
+
+    def export_high(self):
+        self._start_movie(high=True)
+
+    def _start_movie(self, high=False):
         if self.busy():
             self.worker.stop()
             self.movie_btn.setEnabled(False)
+            self.high_btn.setEnabled(False)
             self.status.setText("Stopping the movie...")
             return
         folder = self.run_folder()
@@ -722,10 +939,15 @@ class FlythroughTab(QWidget):
         if len(self.shots) < 2:
             QMessageBox.information(self, "Need more shots", "Add at least two camera shots.")
             return
-        self.movie_btn.setText("Stop movie")
-        self.status.setText("Making the fly-through movie...")
+        if high:
+            self.high_btn.setText("Stop export")
+            self.status.setText("Exporting the highest-resolution 8K movie...")
+        else:
+            self.movie_btn.setText("Stop movie")
+            self.status.setText("Making the fly-through movie...")
         self.worker = MovieWorker(folder, self.shots, self.filled_check.isChecked(),
-                                  self.landscape_check.isChecked(), self.seconds.value())
+                                  self.landscape_check.isChecked(), self.seconds.value(),
+                                  high=high)
         self._hold_thread(self.worker)
         self.worker.log_message.connect(self.log_message.emit)
         self.worker.progress_updated.connect(self.progress_updated.emit)
@@ -736,7 +958,9 @@ class FlythroughTab(QWidget):
 
     def on_movie_done(self, written):
         self.movie_btn.setText("Make movie")
+        self.high_btn.setText("Export highest resolution")
         self.movie_btn.setEnabled(True)
+        self.high_btn.setEnabled(True)
         self.play_btn.setEnabled(True)
         folder = Path(written[0]).parent if written else self.run_folder() / "products"
         self.status.setText(f"Movie ready in {folder}")
@@ -747,23 +971,33 @@ class FlythroughTab(QWidget):
 
     def on_movie_stopped(self):
         self.movie_btn.setText("Make movie")
+        self.high_btn.setText("Export highest resolution")
         self.movie_btn.setEnabled(True)
+        self.high_btn.setEnabled(True)
         self.status.setText("Movie stopped.")
         self.progress_updated.emit(-1, "")
 
     def on_movie_failed(self, message):
         self.movie_btn.setText("Make movie")
+        self.high_btn.setText("Export highest resolution")
         self.movie_btn.setEnabled(True)
+        self.high_btn.setEnabled(True)
         self.status.setText(message.splitlines()[0])
         self.progress_updated.emit(-1, "")
         QMessageBox.critical(self, "Movie failed", message)
 
     def play_movie(self):
-        path = self.run_folder() / "products" / "flythrough_orthomosaic.mp4"
-        if not path.exists():
-            path = self.run_folder() / "products" / "flythrough_dem.mp4"
-        if path.exists():
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+        products = self.run_folder() / "products"
+        candidates = [
+            products / "flythrough_orthomosaic_high.mp4",
+            products / "flythrough_orthomosaic.mp4",
+            products / "flythrough_dem_high.mp4",
+            products / "flythrough_dem.mp4",
+        ]
+        existing = [path for path in candidates if path.exists()]
+        if existing:
+            newest = max(existing, key=lambda path: path.stat().st_mtime)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(newest)))
 
     def shutdown(self):
         self.preview_timer.stop()

@@ -49,6 +49,8 @@ LANDSCAPE_MARGIN = 1.5    # wider surround when USGS lidar and imagery fill the 
 PATH_FILE = "flythrough_path.json"
 FPS = 30
 FOV = 58.0                # horizontal field of view in degrees
+MOVIE_SIZE = (1920, 1080)
+HIGH_SIZE = (7680, 4320)  # 8K, the largest even frame the encoder writes here
 SKY_TOP = np.array([92, 138, 190], np.float32)
 SKY_HORIZON = np.array([214, 224, 232], np.float32)
 GROUND = np.array([176, 172, 162], np.float32)
@@ -747,14 +749,14 @@ class Overlay:
 class Video:
     """Writes RGB frames to an H.264 MP4."""
 
-    def __init__(self, path, width, height, fps=FPS):
+    def __init__(self, path, width, height, fps=FPS, crf=20):
         self.path = Path(path)
         self.temp = self.path.with_name(self.path.stem + ".part.mp4")
         try:
             import imageio_ffmpeg
             self.writer = imageio_ffmpeg.write_frames(
                 str(self.temp), (width, height), fps=fps, codec="libx264", quality=None,
-                macro_block_size=2, output_params=["-crf", "20", "-preset", "medium",
+                macro_block_size=2, output_params=["-crf", str(int(crf)), "-preset", "medium",
                                                    "-movflags", "+faststart"])
             self.writer.send(None)
             self.cv = None
@@ -873,6 +875,126 @@ def default_shot(scene):
     }
 
 
+SCENE_KINDS = (
+    ("overview", "Overview"),
+    ("lowfly", "Low fly"),
+    ("surveyor", "Surveyor"),
+    ("dramatic", "Dramatic"),
+    ("blimp", "Blimp"),
+    ("feature", "Feature"),
+)
+
+
+def _ground_elevation(scene, xy):
+    height = float(_ground(scene["path_z"], scene["cell"], xy)[0])
+    return height / scene["exaggeration"] + scene["floor"]
+
+
+def _look_heading(origin, target):
+    delta = np.asarray(target, np.float64) - np.asarray(origin, np.float64)
+    if float(np.hypot(delta[0], delta[1])) < 1e-6:
+        return 0.0
+    return math.degrees(math.atan2(delta[0], delta[1])) % 360.0
+
+
+def _along_across(scene):
+    yaw = float(scene["heading"])
+    along = np.array([math.cos(yaw), math.sin(yaw)])
+    across = np.array([-along[1], along[0]])
+    return along, across
+
+
+def _make_shot(scene, xy, height, heading, pitch, fov=58.0):
+    xy = np.asarray(xy, np.float64)
+    return {
+        "easting": float(xy[0] + scene["west"]),
+        "northing": float(xy[1] + scene["south"]),
+        "elevation": float(_ground_elevation(scene, xy) + height),
+        "heading": float(heading % 360.0),
+        "pitch": float(np.clip(pitch, 5.0, 85.0)),
+        "fov": float(fov),
+    }
+
+
+def cinematic_shots(scene, kind, features=None):
+    """Build a ready-made set of camera shots for one named scene."""
+    kind = str(kind)
+    centre = np.asarray(scene["centre"], np.float64)
+    span = float(scene["span"])
+    along, across = _along_across(scene)
+    axis = yaw_to_heading(scene["heading"])
+
+    if kind == "overview":
+        radius = 0.42 * span
+        height = 0.16 * span
+        shots = []
+        for index in range(8):
+            theta = 2.0 * math.pi * index / 8.0
+            xy = centre + radius * np.array([math.sin(theta), math.cos(theta)])
+            shots.append(_make_shot(scene, xy, height, _look_heading(xy, centre), 38.0, 56.0))
+        return shots
+
+    if kind == "lowfly":
+        height = max(16.0, 0.032 * span)
+        shots = []
+        for step in (-0.46, -0.28, -0.08, 0.12, 0.32, 0.48):
+            xy = centre + along * step * span + across * 0.03 * span
+            look = xy + along * 0.22 * span
+            shots.append(_make_shot(scene, xy, height, _look_heading(xy, look), 16.0, 64.0))
+        return shots
+
+    if kind == "surveyor":
+        height = 0.09 * span
+        shots = []
+        for step in (-0.40, -0.18, 0.04, 0.26, 0.44):
+            xy = centre + along * step * span
+            shots.append(_make_shot(scene, xy, height, axis, 58.0, 52.0))
+        return shots
+
+    if kind == "dramatic":
+        start = centre - along * 0.55 * span + across * 0.18 * span
+        drop = centre - along * 0.18 * span + across * 0.06 * span
+        skim = centre + along * 0.10 * span - across * 0.04 * span
+        rise = centre + along * 0.38 * span + across * 0.16 * span
+        finish = centre + along * 0.08 * span - across * 0.42 * span
+        return [
+            _make_shot(scene, start, 0.22 * span, _look_heading(start, centre), 28.0, 50.0),
+            _make_shot(scene, drop, 0.08 * span, _look_heading(drop, centre + along * 0.2 * span), 18.0, 62.0),
+            _make_shot(scene, skim, max(18.0, 0.035 * span), axis, 14.0, 68.0),
+            _make_shot(scene, rise, 0.12 * span, _look_heading(rise, centre), 32.0, 58.0),
+            _make_shot(scene, finish, 0.20 * span, _look_heading(finish, centre), 36.0, 54.0),
+        ]
+
+    if kind == "blimp":
+        height = 0.30 * span
+        shots = []
+        for step in (-0.28, -0.10, 0.08, 0.26):
+            xy = centre + along * step * span - across * 0.06 * span
+            shots.append(_make_shot(scene, xy, height, axis, 74.0, 48.0))
+        return shots
+
+    if kind == "feature":
+        chosen = [item for item in (features or []) if "x" in item and "y" in item]
+        if not chosen:
+            raise ValueError("Place features on the Maps tab, then choose the ones to fly past.")
+        shots = []
+        first = np.array([chosen[0]["x"] - scene["west"], chosen[0]["y"] - scene["south"]])
+        approach = first - along * 0.22 * span + across * 0.10 * span
+        shots.append(_make_shot(scene, approach, 0.14 * span, _look_heading(approach, first), 34.0, 56.0))
+        for index, feature in enumerate(chosen):
+            target = np.array([feature["x"] - scene["west"], feature["y"] - scene["south"]])
+            side = across if index % 2 == 0 else -across
+            stand = target - along * 0.04 * span + side * 0.035 * span
+            shots.append(_make_shot(scene, stand, max(16.0, 0.030 * span),
+                                    _look_heading(stand, target), 26.0, 50.0))
+        last = np.array([chosen[-1]["x"] - scene["west"], chosen[-1]["y"] - scene["south"]])
+        leave = last + along * 0.16 * span + across * 0.12 * span
+        shots.append(_make_shot(scene, leave, 0.12 * span, _look_heading(leave, last), 32.0, 56.0))
+        return shots
+
+    raise ValueError(f"Unknown scene: {kind}")
+
+
 def path_from_shots(shots, scene, frames):
     """Smooth camera path through the user's shots."""
     if not shots:
@@ -938,8 +1060,8 @@ def _drape_landscape(rgb, seen, land_rgb, land_seen):
     return out.astype(np.float32), known
 
 
-def prepare_scene(run, filled=True, landscape=True, preview=False, log=print, progress=None,
-                  should_stop=None):
+def prepare_scene(run, filled=True, landscape=True, preview=False, high=False, log=print,
+                  progress=None, should_stop=None):
     """Load terrain and textures for preview or movie rendering."""
     run = Path(run).expanduser()
     found = sources(run, filled=filled)
@@ -956,8 +1078,14 @@ def prepare_scene(run, filled=True, landscape=True, preview=False, log=print, pr
     progress(2, "Reading the terrain")
     log(f"Reading {base.name}")
     margin = LANDSCAPE_MARGIN if landscape else MARGIN
-    geometry = 900 if preview else (2000 if landscape else GEOMETRY_CELLS)
-    texture_cells = 1400 if preview else (TEXTURE_CELLS if not landscape else 4096)
+    if preview:
+        geometry, texture_cells = 900, 1400
+    elif high:
+        geometry = 2000 if landscape else GEOMETRY_CELLS
+        texture_cells = 8192
+    else:
+        geometry = 2000 if landscape else GEOMETRY_CELLS
+        texture_cells = TEXTURE_CELLS if not landscape else 4096
     grid = _grid(base, geometry, margin=margin)
     cell = grid["cell"]
 
@@ -1076,8 +1204,8 @@ def render_scene(scene, eye, aim, size=(960, 540), fov=FOV):
     return terrain.render(eye, aim, width, height, fov=fov)
 
 
-def build_flythrough(run, out=None, seconds=24.0, size=(1920, 1080), log=print, progress=None,
-                     should_stop=None, filled=True, landscape=False, shots=None):
+def build_flythrough(run, out=None, seconds=24.0, size=MOVIE_SIZE, log=print, progress=None,
+                     should_stop=None, filled=True, landscape=False, shots=None, high=False):
     """Render the orthomosaic and DEM fly-throughs. Returns the video paths."""
     run = Path(run).expanduser()
     out = Path(out) if out else run / "products"
@@ -1096,7 +1224,7 @@ def build_flythrough(run, out=None, seconds=24.0, size=(1920, 1080), log=print, 
         filled = saved.get("filled", filled)
         landscape = saved.get("landscape", landscape)
         seconds = saved.get("seconds", seconds)
-    scene = prepare_scene(run, filled=filled, landscape=landscape, preview=False,
+    scene = prepare_scene(run, filled=filled, landscape=landscape, preview=False, high=high,
                           log=log, progress=progress, should_stop=should_stop)
     jobs = scene["jobs"]
     exaggeration = scene["exaggeration"]
@@ -1115,10 +1243,11 @@ def build_flythrough(run, out=None, seconds=24.0, size=(1920, 1080), log=print, 
     done = 0
     for key, label_text, terrain in jobs:
         check()
-        target = out / f"flythrough_{key}.mp4"
-        log(f"Rendering {target.name}")
+        suffix = "_high" if high else ""
+        target = out / f"flythrough_{key}{suffix}.mp4"
+        log(f"Rendering {target.name} at {width}×{height}")
         overlay = Overlay(label_text, note, width, height)
-        video = Video(target, width, height)
+        video = Video(target, width, height, crf=16 if high else 20)
         still = None
         try:
             for i in range(frames):
@@ -1138,7 +1267,7 @@ def build_flythrough(run, out=None, seconds=24.0, size=(1920, 1080), log=print, 
             video.close(keep=False)
             raise
         video.close()
-        Image.fromarray(still).save(out / f"flythrough_{key}.jpg", quality=90)
+        Image.fromarray(still).save(out / f"flythrough_{key}{suffix}.jpg", quality=92 if high else 90)
         log(f"{target.stat().st_size / 1e6:.1f} MB  {target}")
         written.append(target)
     progress(100, "Fly-through ready")
@@ -1152,6 +1281,8 @@ def main():
     parser.add_argument("--out", type=Path, help="folder for the videos (default: the run's products)")
     parser.add_argument("--seconds", type=float, default=24.0, help="length of each video")
     parser.add_argument("--size", default="1920x1080", help="frame size, such as 1280x720")
+    parser.add_argument("--high", action="store_true",
+                        help="write the highest-resolution 8K movie")
     parser.add_argument("--unfilled", action="store_true",
                         help="use the measured DEM and orthomosaic, without gap fill")
     parser.add_argument("--landscape", action="store_true",
@@ -1166,9 +1297,11 @@ def main():
     except ValueError:
         parser.error("--size should look like 1920x1080")
     try:
+        if args.high:
+            size = HIGH_SIZE
         build_flythrough(args.run, args.out, args.seconds, size,
                          filled=not args.unfilled, landscape=args.landscape,
-                         shots=[] if args.auto_path else None)
+                         shots=[] if args.auto_path else None, high=args.high)
     except (FileNotFoundError, ValueError, RuntimeError) as error:
         parser.error(str(error))
 

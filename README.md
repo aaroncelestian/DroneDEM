@@ -203,7 +203,11 @@ python reconstruction_runner.py lidar full --download
 - Press **1** for XY translation, **2** for elevation, **3** for zoom or wide, and **4** for
   camera direction. Drag the preview to move the camera
 - The preview is drawn on the graphics card, so the camera stays live while you drag
+- Choose a ready-made scene: **Overview**, **Low fly**, **Surveyor**, **Dramatic**,
+  **Blimp**, or **Feature**. Feature flies past points placed on the Maps tab
+- The orthomosaic under the preview shows the flight path and camera headings
 - Click **Add shot** for each camera position, then **Make movie**
+- Click **Export highest resolution** to write an 8K movie with a finer orthomosaic texture
 - Click **Export** to save preview pictures, full-resolution pictures and GIS files to a folder
   you choose. File > Export Maps does the same thing
 - Hover a Maps button to see what it does
@@ -242,6 +246,7 @@ Reconstruction runs are kept in `~/DroneDEM_runs/<name>/`:
 - **results/orthomosaic_clean.tif**: the cleaned orthomosaic. Gaps that no photo saw are filled
   with borrowed texture, so treat those areas as illustration
 - **products/flythrough_orthomosaic.mp4**, **flythrough_dem.mp4**: fly-through videos that follow
+- **products/flythrough_orthomosaic_high.mp4**, **flythrough_dem_high.mp4**: 8K fly-through videos
   the same camera path
 - **results/flythrough_path.json**: camera shots from the Fly-through tab
 - **results/landscape_dem.tif**, **landscape_naip.tif**: USGS elevation and aerial imagery
