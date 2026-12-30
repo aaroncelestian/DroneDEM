@@ -219,6 +219,7 @@ class PathMapView(QLabel):
         self.setAlignment(Qt.AlignCenter)
         self.setStyleSheet("background: #1c2228; color: #d7dee6;")
         self.setText("The 3D flight path will appear here on the orthomosaic.")
+        self.setCursor(Qt.OpenHandCursor)
         self._rgb = None
         self._bounds = None
         self._scene = None
@@ -226,6 +227,11 @@ class PathMapView(QLabel):
         self._terrain = None
         self._terrain_key = None
         self._project = None
+        self._yaw = -18.0
+        self._tilt = 34.0
+        self._press = None
+        self._mesh = None
+        self._mesh_key = None
 
     def set_ortho(self, rgb, bounds):
         if rgb is None:
@@ -237,11 +243,13 @@ class PathMapView(QLabel):
         self._rgb = np.ascontiguousarray(rgb)
         self._bounds = bounds
         self._terrain = None
+        self._mesh = None
         self.setText("")
 
     def set_scene(self, scene):
         self._scene = scene
         self._terrain = None
+        self._mesh = None
 
     def show_path(self, shots, path_xyz=None, features=None, current=None, live=None):
         if self._rgb is None or self._bounds is None:
@@ -263,6 +271,41 @@ class PathMapView(QLabel):
         self._terrain = None
         if self._draw is not None:
             self.show_path(*self._draw)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self._scene is not None:
+            self._press = event.position()
+            self.setCursor(Qt.ClosedHandCursor)
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._press is None:
+            super().mouseMoveEvent(event)
+            return
+        delta = event.position() - self._press
+        self._press = event.position()
+        self._yaw = (self._yaw + delta.x() * 0.35) % 360.0
+        self._tilt = float(np.clip(self._tilt + delta.y() * 0.25, 12.0, 72.0))
+        self._terrain = None
+        if self._draw is not None:
+            self.show_path(*self._draw)
+
+    def mouseReleaseEvent(self, event):
+        self._press = None
+        self.setCursor(Qt.OpenHandCursor)
+        super().mouseReleaseEvent(event)
+
+    def wheelEvent(self, event):
+        if self._scene is None:
+            super().wheelEvent(event)
+            return
+        steps = event.angleDelta().y() / 120.0
+        if steps:
+            self._tilt = float(np.clip(self._tilt - steps * 3.0, 12.0, 72.0))
+            self._terrain = None
+            if self._draw is not None:
+                self.show_path(*self._draw)
 
     def _sample_colour(self, easting, northing):
         left, bottom, right, top = self._bounds
@@ -291,8 +334,8 @@ class PathMapView(QLabel):
         )
 
     def _fit_project(self, points, width, height):
-        yaw = math.radians(-18.0)
-        tilt = math.radians(34.0)
+        yaw = math.radians(self._yaw)
+        tilt = math.radians(self._tilt)
         origin_e = min(p[0] for p in points)
         origin_n = min(p[1] for p in points)
         rotated = []
@@ -359,15 +402,30 @@ class PathMapView(QLabel):
         northings = np.linspace(top, bottom, rows)
         return eastings, northings
 
-    def _terrain_points(self):
+    def _survey_mesh(self):
+        key = (id(self._scene), id(self._rgb), None if self._bounds is None else tuple(self._bounds))
+        if self._mesh is not None and self._mesh_key == key:
+            return self._mesh
         eastings, northings = self._survey_grid()
+        heights = np.empty((len(northings), len(eastings)), np.float32)
+        colours = []
+        for row, northing in enumerate(northings):
+            colour_row = []
+            for col, easting in enumerate(eastings):
+                heights[row, col] = self._ground_z(float(easting), float(northing))
+                colour_row.append(self._sample_colour(float(easting), float(northing)))
+            colours.append(colour_row)
+        self._mesh = (eastings, northings, heights, colours)
+        self._mesh_key = key
+        return self._mesh
+
+    def _terrain_points(self):
+        eastings, northings, heights, _colours = self._survey_mesh()
         points = []
-        high = 0.0
-        for northing in northings:
-            for easting in eastings:
-                z = self._ground_z(float(easting), float(northing))
-                points.append((float(easting), float(northing), z))
-                high = max(high, z)
+        high = float(np.nanmax(heights))
+        for row, northing in enumerate(northings):
+            for col, easting in enumerate(eastings):
+                points.append((float(easting), float(northing), float(heights[row, col])))
         left, bottom, right, top = self._bounds
         pad = max(self._scene["span"] * 0.35, 40.0)
         points.append((left, bottom, 0.0))
@@ -376,6 +434,7 @@ class PathMapView(QLabel):
 
     def _draw_oblique(self, painter, canvas, shots, path_xyz, features, current, live):
         key = (canvas.width(), canvas.height(), id(self._scene), id(self._rgb),
+               round(self._yaw, 2), round(self._tilt, 2),
                self._fit_key(shots, path_xyz, live))
         if self._terrain is None or self._terrain_key != key:
             self._terrain = self._paint_terrain(canvas.width(), canvas.height())
@@ -407,12 +466,12 @@ class PathMapView(QLabel):
             self._draw_camera(painter, project, live, QColor(120, 255, 170), None)
 
         painter.setPen(QColor(215, 222, 230))
-        painter.drawText(10, 18, "3D path on the orthomosaic")
+        painter.drawText(10, 18, "3D path on the orthomosaic   ·   drag to rotate")
 
     def _paint_terrain(self, width, height):
         self._project = self._fit_project(self._fit_points(), width, height)
         project = self._project
-        eastings, northings = self._survey_grid()
+        eastings, northings, heights, mesh_colours = self._survey_mesh()
         quads = []
         for row in range(len(northings) - 1):
             for col in range(len(eastings) - 1):
@@ -422,8 +481,8 @@ class PathMapView(QLabel):
                 for rr, cc in ((row, col), (row, col + 1), (row + 1, col + 1), (row + 1, col)):
                     easting = float(eastings[cc])
                     northing = float(northings[rr])
-                    colour = self._sample_colour(easting, northing)
-                    point, y = project(easting, northing, self._ground_z(easting, northing))
+                    colour = mesh_colours[rr][cc]
+                    point, y = project(easting, northing, float(heights[rr, cc]))
                     corners.append(point)
                     depth += y
                     if colour is not None:

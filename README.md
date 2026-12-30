@@ -206,7 +206,7 @@ python reconstruction_runner.py lidar full --download
 - Choose a ready-made scene: **Overview**, **Low fly**, **Surveyor**, **Dramatic**,
   **Blimp**, or **Feature**. Feature flies past points placed on the Maps tab.
   The scenes scale to the survey length, width and relief
-- The orthomosaic under the preview shows the 3D flight path, camera heights and headings while you place shots
+- The orthomosaic under the preview shows the 3D flight path, camera heights and headings while you place shots. Drag that map to rotate the overview
 - Click **Add shot** for each camera position, then **Make movie**. The movie
   drapes the survey orthomosaic at its own resolution, about 10 cm on a typical
   filled run

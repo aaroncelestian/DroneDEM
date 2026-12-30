@@ -81,7 +81,7 @@ saves pictures and GIS files.</p>
 to move the camera. The preview is drawn on the graphics card, so it stays live
 while you move. <b>Ready-made scene</b> can build Overview, Low fly, Surveyor,
 Dramatic, Blimp, or Feature shots. Feature uses the points placed on the Maps tab.
-The orthomosaic under the preview shows the 3D flight path, camera heights and headings while you place shots.
+The orthomosaic under the preview shows the 3D flight path, camera heights and headings while you place shots. Drag that map to rotate the overview.
 Ready-made scenes scale to the survey length, width and relief.
 <b>Use filled maps</b>
 is on by default. Gap-filled DEMs are written during the build. The cleaned
