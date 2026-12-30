@@ -123,7 +123,7 @@ class MovieWorker(QThread):
     stopped = Signal()
     failed = Signal(str)
 
-    def __init__(self, run, shots, filled, landscape, seconds, high=False):
+    def __init__(self, run, shots, filled, landscape, seconds, high=False, include_dem=True):
         super().__init__()
         self.folder = Path(run)
         self.shots = shots
@@ -131,6 +131,7 @@ class MovieWorker(QThread):
         self.landscape = landscape
         self.seconds = seconds
         self.high = high
+        self.include_dem = include_dem
         self.should_stop = False
 
     def stop(self):
@@ -139,12 +140,14 @@ class MovieWorker(QThread):
     def run(self):
         try:
             from flythrough import HIGH_SIZE, MOVIE_SIZE, Stopped, build_flythrough, save_path
-            save_path(self.folder, self.shots, self.filled, self.landscape, self.seconds)
+            save_path(self.folder, self.shots, self.filled, self.landscape, self.seconds,
+                      include_dem=self.include_dem)
             written = build_flythrough(
                 self.folder, seconds=self.seconds, size=HIGH_SIZE if self.high else MOVIE_SIZE,
                 log=self.log_message.emit, progress=self.progress_updated.emit,
                 should_stop=lambda: self.should_stop, filled=self.filled,
-                landscape=self.landscape, shots=self.shots, high=self.high)
+                landscape=self.landscape, shots=self.shots, high=self.high,
+                include_dem=self.include_dem)
             self.finished_ok.emit([str(path) for path in written])
         except Stopped:
             self.stopped.emit()
@@ -670,13 +673,21 @@ class FlythroughTab(QWidget):
         time_row.addWidget(self.seconds)
         side_layout.addLayout(time_row)
 
+        self.dem_movie_check = QCheckBox("Also export the same DEM movie")
+        self.dem_movie_check.setChecked(True)
+        self.dem_movie_check.setToolTip(
+            "Write a DEM fly-through with the same camera path, length and resolution.")
+        side_layout.addWidget(self.dem_movie_check)
+
         self.preview_btn = QPushButton("Preview path")
         self.preview_btn.clicked.connect(self.preview_path)
         self.movie_btn = QPushButton("Make movie")
         self.movie_btn.clicked.connect(self.make_movie)
         self.high_btn = QPushButton("Export highest resolution")
-        self.movie_btn.setToolTip("Write a 1080p movie draped with the survey orthomosaic resolution.")
-        self.high_btn.setToolTip("Write an 8K movie draped with the survey orthomosaic resolution.")
+        self.movie_btn.setToolTip("Write a 1080p orthomosaic movie. The DEM movie uses the same path when that option is on.")
+        self.high_btn.setToolTip("Write an 8K orthomosaic movie. The DEM movie uses the same path when that option is on.")
+        self.play_dem_btn = QPushButton("Play DEM movie")
+        self.play_dem_btn.clicked.connect(self.play_dem_movie)
         self.high_btn.clicked.connect(self.export_high)
         self.play_btn = QPushButton("Play movie")
         self.play_btn.clicked.connect(self.play_movie)
@@ -684,6 +695,7 @@ class FlythroughTab(QWidget):
         side_layout.addWidget(self.movie_btn)
         side_layout.addWidget(self.high_btn)
         side_layout.addWidget(self.play_btn)
+        side_layout.addWidget(self.play_dem_btn)
         splitter.addWidget(side)
         splitter.setSizes([860, 280])
         layout.addWidget(splitter, 1)
@@ -770,11 +782,12 @@ class FlythroughTab(QWidget):
         for widget in (self.add_btn, self.remove_btn, self.preview_btn, self.movie_btn,
                        self.high_btn, self.build_scene_btn, self.scene_combo, self.feature_list,
                        self.easting, self.northing, self.elevation, self.heading, self.pitch,
-                       self.fov, *self.mode_buttons):
+                       self.fov, self.dem_movie_check, *self.mode_buttons):
             widget.setEnabled(ready)
         products = self.run_folder() / "products"
         self.play_btn.setEnabled(any((products / name).exists() for name in (
-            "flythrough_orthomosaic_high.mp4", "flythrough_orthomosaic.mp4",
+            "flythrough_orthomosaic_high.mp4", "flythrough_orthomosaic.mp4")))
+        self.play_dem_btn.setEnabled(any((products / name).exists() for name in (
             "flythrough_dem_high.mp4", "flythrough_dem.mp4")))
 
     def busy(self):
@@ -845,6 +858,7 @@ class FlythroughTab(QWidget):
             self.filled_check.setChecked(bool(saved.get("filled", True)))
             self.landscape_check.setChecked(bool(saved.get("landscape", True)))
             self.seconds.setValue(int(saved.get("seconds", 24)))
+            self.dem_movie_check.setChecked(bool(saved.get("include_dem", True)))
         self.path_map.set_scene(scene)
         self.refresh_shots()
         self.refresh_features()
@@ -1068,7 +1082,8 @@ class FlythroughTab(QWidget):
         self.refresh_shots()
         self.shot_list.setCurrentRow(0)
         save_path(self.scene["run"], self.shots, self.filled_check.isChecked(),
-                  self.landscape_check.isChecked(), self.seconds.value())
+                  self.landscape_check.isChecked(), self.seconds.value(),
+                  include_dem=self.dem_movie_check.isChecked())
         self.status.setText(f"{self.scene_combo.currentText()} scene ready with {len(self.shots)} shots.")
 
     def load_path_map(self):
@@ -1103,7 +1118,8 @@ class FlythroughTab(QWidget):
         self.shot_list.setCurrentRow(len(self.shots) - 1)
         from flythrough import save_path
         save_path(self.scene["run"], self.shots, self.filled_check.isChecked(),
-                  self.landscape_check.isChecked(), self.seconds.value())
+                  self.landscape_check.isChecked(), self.seconds.value(),
+                  include_dem=self.dem_movie_check.isChecked())
         self.refresh_path_map()
         self.status.setText(f"{len(self.shots)} shots saved.")
 
@@ -1115,7 +1131,8 @@ class FlythroughTab(QWidget):
             if self.scene is not None:
                 from flythrough import save_path
                 save_path(self.scene["run"], self.shots, self.filled_check.isChecked(),
-                          self.landscape_check.isChecked(), self.seconds.value())
+                          self.landscape_check.isChecked(), self.seconds.value(),
+                          include_dem=self.dem_movie_check.isChecked())
                 self.refresh_path_map()
 
     def goto_shot(self, row):
@@ -1177,7 +1194,7 @@ class FlythroughTab(QWidget):
             self.status.setText("Making the fly-through movie...")
         self.worker = MovieWorker(folder, self.shots, self.filled_check.isChecked(),
                                   self.landscape_check.isChecked(), self.seconds.value(),
-                                  high=high)
+                                  high=high, include_dem=self.dem_movie_check.isChecked())
         self._hold_thread(self.worker)
         self.worker.log_message.connect(self.log_message.emit)
         self.worker.progress_updated.connect(self.progress_updated.emit)
@@ -1193,7 +1210,10 @@ class FlythroughTab(QWidget):
         self.high_btn.setEnabled(True)
         self.play_btn.setEnabled(True)
         folder = Path(written[0]).parent if written else self.run_folder() / "products"
-        self.status.setText(f"Movie ready in {folder}")
+        names = ", ".join(Path(path).name for path in written)
+        self.status.setText(f"Movie ready: {names}" if names else f"Movie ready in {folder}")
+        self.play_dem_btn.setEnabled(any((folder / name).exists() for name in (
+            "flythrough_dem_high.mp4", "flythrough_dem.mp4")))
         self.log_message.emit("Fly-through movie finished")
         self.progress_updated.emit(-1, "")
         if self.main_window and hasattr(self.main_window, "maps_tab"):
@@ -1218,12 +1238,19 @@ class FlythroughTab(QWidget):
 
     def play_movie(self):
         products = self.run_folder() / "products"
-        candidates = [
+        self._play_newest((
             products / "flythrough_orthomosaic_high.mp4",
             products / "flythrough_orthomosaic.mp4",
+        ))
+
+    def play_dem_movie(self):
+        products = self.run_folder() / "products"
+        self._play_newest((
             products / "flythrough_dem_high.mp4",
             products / "flythrough_dem.mp4",
-        ]
+        ))
+
+    def _play_newest(self, candidates):
         existing = [path for path in candidates if path.exists()]
         if existing:
             newest = max(existing, key=lambda path: path.stat().st_mtime)

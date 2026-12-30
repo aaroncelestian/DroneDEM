@@ -88,6 +88,8 @@ is on by default. Gap-filled DEMs are written during the build. The cleaned
 orthomosaic is used when it exists. <b>Fill landscape</b> adds USGS elevation
 and aerial imagery around the survey. Add at least two shots, then make the movie.
 The movie drapes the survey orthomosaic at its own resolution.
+Leave <b>Also export the same DEM movie</b> on to write a matching DEM fly-through
+with the same camera path.
 <b>Export highest resolution</b> writes an 8K movie with that same survey texture.</p>
 
 <h3>Accuracy</h3>

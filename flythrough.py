@@ -880,13 +880,14 @@ def load_path(run):
     return data if shots else None
 
 
-def save_path(run, shots, filled=True, landscape=True, seconds=24.0):
+def save_path(run, shots, filled=True, landscape=True, seconds=24.0, include_dem=True):
     path = path_file(run)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({
         "filled": bool(filled),
         "landscape": bool(landscape),
         "seconds": float(seconds),
+        "include_dem": bool(include_dem),
         "shots": shots,
     }, indent=2))
     return path
@@ -1384,7 +1385,8 @@ def render_scene(scene, eye, aim, size=(960, 540), fov=FOV):
 
 
 def build_flythrough(run, out=None, seconds=24.0, size=MOVIE_SIZE, log=print, progress=None,
-                     should_stop=None, filled=True, landscape=False, shots=None, high=False):
+                     should_stop=None, filled=True, landscape=False, shots=None, high=False,
+                     include_dem=True, include_ortho=True):
     """Render the orthomosaic and DEM fly-throughs. Returns the video paths."""
     run = Path(run).expanduser()
     out = Path(out) if out else run / "products"
@@ -1405,7 +1407,14 @@ def build_flythrough(run, out=None, seconds=24.0, size=MOVIE_SIZE, log=print, pr
         seconds = saved.get("seconds", seconds)
     scene = prepare_scene(run, filled=filled, landscape=landscape, preview=False, high=high,
                           log=log, progress=progress, should_stop=should_stop)
-    jobs = scene["jobs"]
+    jobs = []
+    for job in scene["jobs"]:
+        if job[0] == "orthomosaic" and include_ortho:
+            jobs.append(job)
+        elif job[0] == "dem" and include_dem:
+            jobs.append(job)
+    if not jobs:
+        raise ValueError("Choose the orthomosaic movie, the DEM movie, or both.")
     exaggeration = scene["exaggeration"]
     frames = max(2, round(seconds * FPS))
     if shots:
@@ -1468,6 +1477,10 @@ def main():
                         help="fill the surrounding land with USGS elevation and aerial imagery")
     parser.add_argument("--auto-path", action="store_true",
                         help="ignore a saved user path and use the automatic camera path")
+    parser.add_argument("--ortho-only", action="store_true",
+                        help="write only the orthomosaic movie")
+    parser.add_argument("--dem-only", action="store_true",
+                        help="write only the DEM movie")
     args = parser.parse_args()
     try:
         size = tuple(int(v) for v in args.size.lower().split("x"))
@@ -1478,9 +1491,12 @@ def main():
     try:
         if args.high:
             size = HIGH_SIZE
+        if args.ortho_only and args.dem_only:
+            parser.error("Use only one of --ortho-only and --dem-only")
         build_flythrough(args.run, args.out, args.seconds, size,
                          filled=not args.unfilled, landscape=args.landscape,
-                         shots=[] if args.auto_path else None, high=args.high)
+                         shots=[] if args.auto_path else None, high=args.high,
+                         include_ortho=not args.dem_only, include_dem=not args.ortho_only)
     except (FileNotFoundError, ValueError, RuntimeError) as error:
         parser.error(str(error))
 

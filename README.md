@@ -210,6 +210,8 @@ python reconstruction_runner.py lidar full --download
 - Click **Add shot** for each camera position, then **Make movie**. The movie
   drapes the survey orthomosaic at its own resolution, about 10 cm on a typical
   filled run
+- Leave **Also export the same DEM movie** on to write a matching DEM fly-through
+  with the same camera path, length and resolution
 - Click **Export highest resolution** to write an 8K movie with that same survey texture
 - Click **Export** to save preview pictures, full-resolution pictures and GIS files to a folder
   you choose. File > Export Maps does the same thing
