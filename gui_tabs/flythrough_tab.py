@@ -20,7 +20,7 @@ from flythrough_gl import TerrainGLView
 from gui_support import existing_run, run_slug
 
 
-def _ortho_preview(run, filled=True, longest=480):
+def _ortho_preview(run, filled=True, longest=800):
     """Read a small orthomosaic and its map bounds for the path display."""
     from flythrough import sources
     path = sources(run, filled=filled)["ortho"]
@@ -208,69 +208,292 @@ class PreviewView(QLabel):
 
 
 class PathMapView(QLabel):
-    """Orthomosaic map of the flight path and camera headings."""
+    """Oblique orthomosaic view of the 3D flight path and camera headings."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(150)
+        self.setMinimumHeight(220)
         self.setAlignment(Qt.AlignCenter)
         self.setStyleSheet("background: #1c2228; color: #d7dee6;")
-        self.setText("The flight path will appear here on the orthomosaic.")
-        self._base = None
+        self.setText("The 3D flight path will appear here on the orthomosaic.")
+        self._rgb = None
         self._bounds = None
+        self._scene = None
         self._draw = None
+        self._terrain = None
+        self._terrain_key = None
+        self._project = None
 
     def set_ortho(self, rgb, bounds):
         if rgb is None:
-            self._base = None
+            self._rgb = None
             self._bounds = None
+            self._terrain = None
             self.setText("No orthomosaic is available for the path map.")
             return
-        height, width = rgb.shape[:2]
-        image = QImage(np.ascontiguousarray(rgb).data, width, height, 3 * width,
-                       QImage.Format_RGB888).copy()
-        self._base = QPixmap.fromImage(image)
+        self._rgb = np.ascontiguousarray(rgb)
         self._bounds = bounds
+        self._terrain = None
         self.setText("")
 
-    def show_path(self, shots, path_xy=None, features=None, current=None):
-        if self._base is None or self._bounds is None:
+    def set_scene(self, scene):
+        self._scene = scene
+        self._terrain = None
+
+    def show_path(self, shots, path_xyz=None, features=None, current=None, live=None):
+        if self._rgb is None or self._bounds is None:
             return
-        self._draw = (shots, path_xy, features, current)
-        canvas = self._base.scaled(self.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        self._draw = (shots, path_xyz, features, current, live)
+        canvas = QPixmap(max(self.width(), 2), max(self.height(), 2))
+        canvas.fill(QColor(28, 34, 40))
         painter = QPainter(canvas)
         painter.setRenderHint(QPainter.Antialiasing)
-        left, bottom, right, top = self._bounds
-
-        def point(easting, northing):
-            x = (easting - left) / max(right - left, 1e-6) * canvas.width()
-            y = (top - northing) / max(top - bottom, 1e-6) * canvas.height()
-            return QPointF(x, y)
-
-        if path_xy is not None and len(path_xy) > 1:
-            painter.setPen(QPen(QColor(255, 214, 64), 2))
-            painter.drawPolyline(QPolygonF([point(x, y) for x, y in path_xy]))
-        for feature in features or []:
-            mark = point(feature["x"], feature["y"])
-            painter.setPen(QPen(QColor(220, 60, 60), 2))
-            painter.setBrush(QColor(220, 60, 60, 180))
-            painter.drawEllipse(mark, 4, 4)
-        for index, shot in enumerate(shots):
-            here = point(shot["easting"], shot["northing"])
-            heading = math.radians(shot["heading"])
-            tip = QPointF(here.x() + math.sin(heading) * 16, here.y() - math.cos(heading) * 16)
-            colour = QColor(80, 200, 255) if index == current else QColor(255, 255, 255)
-            painter.setPen(QPen(colour, 2))
-            painter.drawLine(here, tip)
-            painter.setBrush(colour)
-            painter.drawEllipse(here, 4, 4)
+        if self._scene is None:
+            self._draw_flat(painter, canvas, shots, path_xyz, features, current, live)
+        else:
+            self._draw_oblique(painter, canvas, shots, path_xyz, features, current, live)
         painter.end()
         self.setPixmap(canvas)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self._terrain = None
         if self._draw is not None:
             self.show_path(*self._draw)
+
+    def _sample_colour(self, easting, northing):
+        left, bottom, right, top = self._bounds
+        if not (left <= easting <= right and bottom <= northing <= top):
+            return None
+        height, width = self._rgb.shape[:2]
+        x = int(np.clip((easting - left) / max(right - left, 1e-6) * (width - 1), 0, width - 1))
+        y = int(np.clip((top - northing) / max(top - bottom, 1e-6) * (height - 1), 0, height - 1))
+        red, green, blue = (int(v) for v in self._rgb[y, x])
+        if max(red, green, blue) < 8:
+            return None
+        return QColor(red, green, blue)
+
+    def _ground_z(self, easting, northing):
+        scene = self._scene
+        xy = np.array([easting - scene["west"], northing - scene["south"]], np.float64)
+        from flythrough import _ground
+        return float(_ground(scene["path_z"], scene["cell"], xy)[0])
+
+    def _shot_xyz(self, shot):
+        scene = self._scene
+        return (
+            float(shot["easting"]),
+            float(shot["northing"]),
+            (float(shot["elevation"]) - scene["floor"]) * scene["exaggeration"],
+        )
+
+    def _fit_project(self, points, width, height):
+        yaw = math.radians(-18.0)
+        tilt = math.radians(34.0)
+        origin_e = min(p[0] for p in points)
+        origin_n = min(p[1] for p in points)
+        rotated = []
+        for easting, northing, z in points:
+            easting -= origin_e
+            northing -= origin_n
+            x = easting * math.cos(yaw) - northing * math.sin(yaw)
+            y = easting * math.sin(yaw) + northing * math.cos(yaw)
+            rotated.append((x, y * math.cos(tilt) - z * math.sin(tilt), y))
+        xs = [p[0] for p in rotated]
+        ys = [p[1] for p in rotated]
+        min_x, max_x = min(xs), max(xs)
+        min_y, max_y = min(ys), max(ys)
+        pad = 18.0
+        scale = min((width - 2 * pad) / max(max_x - min_x, 1.0),
+                    (height - 2 * pad) / max(max_y - min_y, 1.0))
+        ox = (width - (max_x - min_x) * scale) / 2 - min_x * scale
+        oy = (height - (max_y - min_y) * scale) / 2 - min_y * scale
+
+        def project(easting, northing, z):
+            easting -= origin_e
+            northing -= origin_n
+            x = easting * math.cos(yaw) - northing * math.sin(yaw)
+            y = easting * math.sin(yaw) + northing * math.cos(yaw)
+            sx = x * scale + ox
+            sy = (y * math.cos(tilt) - z * math.sin(tilt)) * scale + oy
+            return QPointF(sx, sy), y
+
+        return project
+
+    def _fit_key(self, shots, path_xyz, live):
+        points = [self._shot_xyz(shot) for shot in shots]
+        if path_xyz:
+            points.extend(path_xyz[::max(1, len(path_xyz) // 12)])
+        if live is not None:
+            points.append(self._shot_xyz(live))
+        if not points:
+            return None
+        xs, ys, zs = zip(*points)
+        return (round(min(xs), 1), round(max(xs), 1), round(min(ys), 1), round(max(ys), 1),
+                round(min(zs), 1), round(max(zs), 1))
+
+    def _fit_points(self):
+        points = self._terrain_points()
+        if self._draw is None:
+            return points
+        shots, path_xyz, _features, _current, live = self._draw
+        points.extend(self._shot_xyz(shot) for shot in shots)
+        if path_xyz:
+            points.extend(path_xyz)
+        if live is not None:
+            easting, northing, z = self._shot_xyz(live)
+            points.append((easting, northing, z))
+            points.append((easting, northing, self._ground_z(easting, northing)))
+        return points
+
+    def _survey_grid(self, count=100):
+        left, bottom, right, top = self._bounds
+        width = max(right - left, 1.0)
+        height = max(top - bottom, 1.0)
+        cols = count if width >= height else max(24, int(round(count * width / height)))
+        rows = count if height >= width else max(24, int(round(count * height / width)))
+        eastings = np.linspace(left, right, cols)
+        northings = np.linspace(top, bottom, rows)
+        return eastings, northings
+
+    def _terrain_points(self):
+        eastings, northings = self._survey_grid()
+        points = []
+        high = 0.0
+        for northing in northings:
+            for easting in eastings:
+                z = self._ground_z(float(easting), float(northing))
+                points.append((float(easting), float(northing), z))
+                high = max(high, z)
+        left, bottom, right, top = self._bounds
+        pad = max(self._scene["span"] * 0.35, 40.0)
+        points.append((left, bottom, 0.0))
+        points.append((right, top, high + pad))
+        return points
+
+    def _draw_oblique(self, painter, canvas, shots, path_xyz, features, current, live):
+        key = (canvas.width(), canvas.height(), id(self._scene), id(self._rgb),
+               self._fit_key(shots, path_xyz, live))
+        if self._terrain is None or self._terrain_key != key:
+            self._terrain = self._paint_terrain(canvas.width(), canvas.height())
+            self._terrain_key = key
+        painter.drawPixmap(0, 0, self._terrain)
+        project = self._project
+
+        if path_xyz is not None and len(path_xyz) > 1:
+            painter.setPen(QPen(QColor(255, 214, 64), 3))
+            painter.drawPolyline(QPolygonF([project(x, y, z)[0] for x, y, z in path_xyz]))
+            painter.setPen(QPen(QColor(255, 214, 64, 110), 1))
+            step = max(1, len(path_xyz) // 18)
+            for easting, northing, z in path_xyz[::step]:
+                ground = self._ground_z(easting, northing)
+                painter.drawLine(project(easting, northing, ground)[0],
+                                 project(easting, northing, z)[0])
+
+        for feature in features or []:
+            ground = self._ground_z(feature["x"], feature["y"])
+            mark = project(feature["x"], feature["y"], ground + 2.0)[0]
+            painter.setPen(QPen(QColor(220, 60, 60), 2))
+            painter.setBrush(QColor(220, 60, 60, 180))
+            painter.drawEllipse(mark, 4, 4)
+
+        for index, shot in enumerate(shots):
+            self._draw_camera(painter, project, shot, QColor(80, 200, 255) if index == current
+                              else QColor(255, 255, 255), str(index + 1))
+        if live is not None:
+            self._draw_camera(painter, project, live, QColor(120, 255, 170), None)
+
+        painter.setPen(QColor(215, 222, 230))
+        painter.drawText(10, 18, "3D path on the orthomosaic")
+
+    def _paint_terrain(self, width, height):
+        self._project = self._fit_project(self._fit_points(), width, height)
+        project = self._project
+        eastings, northings = self._survey_grid()
+        quads = []
+        for row in range(len(northings) - 1):
+            for col in range(len(eastings) - 1):
+                corners = []
+                colours = []
+                depth = 0.0
+                for rr, cc in ((row, col), (row, col + 1), (row + 1, col + 1), (row + 1, col)):
+                    easting = float(eastings[cc])
+                    northing = float(northings[rr])
+                    colour = self._sample_colour(easting, northing)
+                    point, y = project(easting, northing, self._ground_z(easting, northing))
+                    corners.append(point)
+                    depth += y
+                    if colour is not None:
+                        colours.append(colour)
+                if not colours:
+                    continue
+                colour = colours[len(colours) // 2]
+                quads.append((depth / 4.0, corners, colour))
+        quads.sort(key=lambda item: item[0], reverse=True)
+        image = QPixmap(width, height)
+        image.fill(QColor(28, 34, 40))
+        painter = QPainter(image)
+        painter.setRenderHint(QPainter.Antialiasing, False)
+        for _depth, corners, colour in quads:
+            painter.setPen(QPen(colour, 1))
+            painter.setBrush(colour)
+            painter.drawPolygon(QPolygonF(corners))
+        painter.end()
+        return image
+
+    def _draw_camera(self, painter, project, shot, colour, label):
+        easting, northing, z = self._shot_xyz(shot)
+        ground = self._ground_z(easting, northing)
+        here = project(easting, northing, z)[0]
+        painter.setPen(QPen(QColor(colour.red(), colour.green(), colour.blue(), 140), 1))
+        painter.drawLine(project(easting, northing, ground)[0], here)
+        heading = math.radians(shot["heading"])
+        reach = max(self._scene["span"] * 0.04, 18.0)
+        tip = project(easting + math.sin(heading) * reach,
+                      northing + math.cos(heading) * reach, z)[0]
+        painter.setPen(QPen(colour, 2))
+        painter.drawLine(here, tip)
+        painter.setBrush(colour)
+        painter.drawEllipse(here, 4, 4)
+        if label:
+            painter.drawText(here + QPointF(6, -6), label)
+
+    def _draw_flat(self, painter, canvas, shots, path_xyz, features, current, live):
+        left, bottom, right, top = self._bounds
+        scale = min(canvas.width() / max(right - left, 1e-6),
+                    canvas.height() / max(top - bottom, 1e-6))
+        ox = (canvas.width() - (right - left) * scale) / 2
+        oy = (canvas.height() - (top - bottom) * scale) / 2
+        height, width = self._rgb.shape[:2]
+        image = QImage(self._rgb.data, width, height, 3 * width, QImage.Format_RGB888).copy()
+        painter.drawImage(int(ox), int(oy), image.scaled(
+            max(1, int((right - left) * scale)), max(1, int((top - bottom) * scale)),
+            Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
+
+        def point(easting, northing, _z=0.0):
+            return QPointF(ox + (easting - left) * scale, oy + (top - northing) * scale)
+
+        if path_xyz is not None and len(path_xyz) > 1:
+            painter.setPen(QPen(QColor(255, 214, 64), 2))
+            painter.drawPolyline(QPolygonF([point(x, y) for x, y, _z in path_xyz]))
+        for feature in features or []:
+            mark = point(feature["x"], feature["y"])
+            painter.setPen(QPen(QColor(220, 60, 60), 2))
+            painter.setBrush(QColor(220, 60, 60, 180))
+            painter.drawEllipse(mark, 4, 4)
+        cameras = list(shots)
+        if live is not None:
+            cameras.append(live)
+        for index, shot in enumerate(cameras):
+            here = point(shot["easting"], shot["northing"])
+            heading = math.radians(shot["heading"])
+            tip = QPointF(here.x() + math.sin(heading) * 16, here.y() - math.cos(heading) * 16)
+            colour = QColor(120, 255, 170) if live is not None and shot is live else (
+                QColor(80, 200, 255) if index == current else QColor(255, 255, 255))
+            painter.setPen(QPen(colour, 2))
+            painter.drawLine(here, tip)
+            painter.setBrush(colour)
+            painter.drawEllipse(here, 4, 4)
 
 
 class FlythroughTab(QWidget):
@@ -622,6 +845,7 @@ class FlythroughTab(QWidget):
             self.filled_check.setChecked(bool(saved.get("filled", True)))
             self.landscape_check.setChecked(bool(saved.get("landscape", True)))
             self.seconds.setValue(int(saved.get("seconds", 24)))
+        self.path_map.set_scene(scene)
         self.refresh_shots()
         self.refresh_features()
         self.load_path_map()
@@ -630,6 +854,7 @@ class FlythroughTab(QWidget):
             self.gl_preview.set_scene(scene)
         shot = self.shots[0] if self.shots else default_shot(scene)
         self.apply_shot(shot)
+        self.refresh_path_map()
         self._set_ready(True)
         self.preview.setFocus()
         kind = "filled" if scene["filled"] else "measured"
@@ -680,6 +905,7 @@ class FlythroughTab(QWidget):
         from flythrough import camera_from_shot
         self.eye, self.aim = camera_from_shot(self.current_shot(), self.scene)
         self.schedule_preview()
+        self.refresh_path_map()
 
     def set_mode(self, mode):
         mode = int(mode)
@@ -853,18 +1079,21 @@ class FlythroughTab(QWidget):
     def refresh_path_map(self):
         if self.scene is None:
             return
-        path_xy = None
+        path_xyz = None
         if len(self.shots) >= 1:
             from flythrough import path_from_shots
             eyes, _aims, _fovs = path_from_shots(self.shots, self.scene, max(16, len(self.shots) * 8))
-            path_xy = [(float(eye[0] + self.scene["west"]), float(eye[1] + self.scene["south"]))
-                       for eye in eyes]
+            path_xyz = [(float(eye[0] + self.scene["west"]),
+                         float(eye[1] + self.scene["south"]),
+                         float(eye[2]))
+                        for eye in eyes]
         current = self.shot_list.currentRow()
         features = self.selected_features() if self.scene_combo.currentData() == "feature" else []
         if not features:
             from pit_map import load_pits
             features = load_pits(self.run_folder())
-        self.path_map.show_path(self.shots, path_xy, features, current if current >= 0 else None)
+        live = self.current_shot() if self.scene is not None else None
+        self.path_map.show_path(self.shots, path_xyz, features, current if current >= 0 else None, live)
 
     def add_shot(self):
         if self.scene is None:
