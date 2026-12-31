@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QLabel,
 from PySide6.QtCore import Signal, Qt
 from PySide6.QtGui import QFont, QPixmap, QIcon
 
+from gui_support import BUTTON_SPACING, button_row, equal_widths, make_primary
+
 class ProjectManagerTab(QWidget):
     """Project management interface"""
     
@@ -41,7 +43,7 @@ class ProjectManagerTab(QWidget):
 
         self.checklist_label = QLabel(
             "No project is loaded. Work through the tabs in this order: "
-            "Project, Photos, Flight, Build, Maps.")
+            "Project, Images, Flight, Build, Maps.")
         self.checklist_label.setWordWrap(True)
         self.checklist_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         layout.addWidget(self.checklist_label)
@@ -62,7 +64,7 @@ class ProjectManagerTab(QWidget):
     
     def create_current_project_panel(self):
         """Create the current project information panel"""
-        group = QGroupBox("Current Project")
+        group = QGroupBox("Current project")
         layout = QVBoxLayout(group)
         
         # Project info display
@@ -113,20 +115,16 @@ class ProjectManagerTab(QWidget):
         layout.addWidget(self.description_text, 1)
         
         # Project actions
-        actions_layout = QHBoxLayout()
         
-        self.save_project_btn = QPushButton("Save Project")
+        self.save_project_btn = QPushButton("Save project")
         self.save_project_btn.clicked.connect(self.save_project)
         self.save_project_btn.setEnabled(False)
-        actions_layout.addWidget(self.save_project_btn)
         
-        self.close_project_btn = QPushButton("Close Project")
+        self.close_project_btn = QPushButton("Close project")
         self.close_project_btn.clicked.connect(self.close_project)
         self.close_project_btn.setEnabled(False)
-        actions_layout.addWidget(self.close_project_btn)
-        
-        actions_layout.addStretch()
-        layout.addLayout(actions_layout)
+        equal_widths(self.save_project_btn, self.close_project_btn)
+        layout.addLayout(button_row(self.save_project_btn, self.close_project_btn))
         
         return group
     
@@ -136,24 +134,22 @@ class ProjectManagerTab(QWidget):
         layout = QVBoxLayout(widget)
         
         # Project actions group
-        actions_group = QGroupBox("Project Actions")
+        actions_group = QGroupBox("Project actions")
         actions_layout = QVBoxLayout(actions_group)
+        actions_layout.setSpacing(BUTTON_SPACING)
         
         # New project button
-        new_project_btn = QPushButton("📁 New Project")
-        new_project_btn.setMinimumHeight(40)
+        new_project_btn = make_primary(QPushButton("New project"))
         new_project_btn.clicked.connect(self.new_project)
         actions_layout.addWidget(new_project_btn)
         
         # Open project button
-        open_project_btn = QPushButton("📂 Open Project")
-        open_project_btn.setMinimumHeight(40)
+        open_project_btn = QPushButton("Open project")
         open_project_btn.clicked.connect(self.open_project)
         actions_layout.addWidget(open_project_btn)
         
         # Import images button
-        self.import_images_btn = QPushButton("📷 Import Images")
-        self.import_images_btn.setMinimumHeight(40)
+        self.import_images_btn = QPushButton("Import images")
         self.import_images_btn.clicked.connect(self.import_images)
         self.import_images_btn.setEnabled(False)
         actions_layout.addWidget(self.import_images_btn)
@@ -161,7 +157,7 @@ class ProjectManagerTab(QWidget):
         layout.addWidget(actions_group)
         
         # Recent projects group
-        recent_group = QGroupBox("Recent Projects")
+        recent_group = QGroupBox("Recent projects")
         recent_layout = QVBoxLayout(recent_group)
         
         self.recent_projects_list = QListWidget()
@@ -229,7 +225,7 @@ class ProjectManagerTab(QWidget):
     def open_project(self):
         """Open an existing project"""
         file_path, _ = QFileDialog.getOpenFileName(
-            self, "Open Project", "", "Project Files (*.json)"
+            self, "Open project", "", "Project files (*.json)"
         )
         
         if file_path:
@@ -301,7 +297,7 @@ class ProjectManagerTab(QWidget):
 
         status = self.project_config.get('processing_status', {})
         steps = (
-            ("Photos", status.get("metadata_extracted")),
+            ("Images", status.get("metadata_extracted")),
             ("Flight", status.get("flight_analyzed")),
             ("Build", status.get("reconstructed")),
         )
@@ -373,7 +369,7 @@ class ProjectManagerTab(QWidget):
             return
         
         image_dir = QFileDialog.getExistingDirectory(
-            self, "Select Image Directory"
+            self, "Select image directory"
         )
         
         if image_dir:

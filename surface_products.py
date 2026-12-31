@@ -2,7 +2,7 @@
 """
 Turn a dense point cloud and solved cameras into a DSM, a DTM and an orthomosaic.
 
-Point and camera coordinates are local metres; `offset` moves them to the map projection.
+Point and camera coordinates are local meters; `offset` moves them to the map projection.
 """
 
 from __future__ import annotations
@@ -149,7 +149,7 @@ def remove_spikes(surface, limit=3.0):
 
 
 def remove_islands(surface, resolution, smallest=100.0):
-    """Drop patches under `smallest` square metres that touch nothing else."""
+    """Drop patches under `smallest` square meters that touch nothing else."""
     labels, count = ndimage.label(np.isfinite(surface), structure=np.ones((3, 3)))
     if count < 2:
         return surface
@@ -206,7 +206,7 @@ def make_dems(ply, cameras, offset, crs, ground_z, dsm_path, dtm_path, resolutio
     """Write the DSM and DTM GeoTIFFs."""
     points = read_points(ply)
     centers = np.array([c["center"] for c in cameras.values()])
-    # Snap the grid to whole metres so products from different runs line up
+    # Snap the grid to whole meters so products from different runs line up
     if bounds is None:
         low = np.floor(centers[:, :2].min(axis=0) - margin)
         high = np.ceil(centers[:, :2].max(axis=0) + margin)
@@ -228,7 +228,7 @@ def make_dems(ply, cameras, offset, crs, ground_z, dsm_path, dtm_path, resolutio
 
 
 def gaps_to_fill(known, cell, bridge=15.0):
-    """Holes enclosed by data, plus slots up to twice `bridge` metres wide at the edges."""
+    """Holes enclosed by data, plus slots up to twice `bridge` meters wide at the edges."""
     pad = int(np.ceil(bridge / cell)) + 2
     padded = np.pad(known, pad)
     grown = ndimage.distance_transform_edt(~padded) * cell <= bridge
@@ -337,7 +337,7 @@ def make_orthomosaic(images, cameras, offset, dsm_path, out_path, resolution=0.0
                      progress=lambda done, total: None, should_stop=lambda: False):
     """Project each ground pixel into the photo taken most nearly overhead.
 
-    Neighbouring photos fade into each other over about `blend` metres.
+    Neighbouring photos fade into each other over about `blend` meters.
     """
     with rasterio.open(dsm_path) as src:
         dsm = src.read(1, masked=True).astype("float32").filled(np.nan) - offset[2]
@@ -428,7 +428,7 @@ def make_orthomosaic(images, cameras, offset, dsm_path, out_path, resolution=0.0
 
     windows = [Window(col, row, min(tile, width - col), min(tile, height - row))
                for row in range(0, height, tile) for col in range(0, width, tile)]
-    log(f"Orthomosaic {width} x {height} px from {len(names)} photos")
+    log(f"Ortho {width} x {height} px from {len(names)} images")
     with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True, GDAL_NUM_THREADS="ALL_CPUS"):
         with rasterio.open(out_path, "w", **profile) as dst:
             with ThreadPoolExecutor(max_workers=workers) as pool:

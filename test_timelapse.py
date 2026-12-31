@@ -42,7 +42,7 @@ def test_timelapse_generation():
     generator.frame_width = 1280
     generator.frame_height = 720
     
-    print("\nGenerating test time-lapse video...")
+    print("\nGenerating test time-lapse movie...")
     print("- Using first 100 images for quick test")
     print("- Output resolution: 1280x720")
     print("- Frame rate: 15 FPS")
@@ -55,11 +55,11 @@ def test_timelapse_generation():
     )
     
     if success:
-        print("\n✅ Test time-lapse generation completed successfully!")
-        print(f"Output video: {current_dir}/test_flight_timelapse.mp4")
+        print("\nTest time-lapse generation completed successfully!")
+        print(f"Output movie: {current_dir}/test_flight_timelapse.mp4")
         print(f"Report: {current_dir}/test_flight_timelapse.txt")
     else:
-        print("\n❌ Test time-lapse generation failed.")
+        print("\nTest time-lapse generation failed.")
     
     return success
 

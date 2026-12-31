@@ -23,14 +23,14 @@ class MetadataViewerDialog(QDialog):
     
     def init_ui(self):
         """Initialize the user interface"""
-        self.setWindowTitle("Metadata Extraction Results")
+        self.setWindowTitle("Metadata extraction results")
         self.setMinimumSize(1000, 700)
         self.setModal(True)
         
         layout = QVBoxLayout(self)
         
         # Header
-        header_label = QLabel("Drone Image Metadata")
+        header_label = QLabel("Drone image metadata")
         header_label.setFont(QFont("Arial", 14, QFont.Bold))
         header_label.setAlignment(Qt.AlignCenter)
         layout.addWidget(header_label)
@@ -47,17 +47,17 @@ class MetadataViewerDialog(QDialog):
         overview_tab = self.create_overview_tab()
         tab_widget.addTab(overview_tab, "Overview")
         
-        # GPS Data tab
+        # GPS data tab
         gps_tab = self.create_gps_tab()
-        tab_widget.addTab(gps_tab, "GPS Data")
+        tab_widget.addTab(gps_tab, "GPS data")
         
-        # Camera Parameters tab
+        # Camera parameters tab
         camera_tab = self.create_camera_tab()
-        tab_widget.addTab(camera_tab, "Camera Parameters")
+        tab_widget.addTab(camera_tab, "Camera parameters")
         
-        # All Data tab
+        # All data tab
         all_data_tab = self.create_all_data_tab()
-        tab_widget.addTab(all_data_tab, "All Data")
+        tab_widget.addTab(all_data_tab, "All data")
         
         layout.addWidget(tab_widget)
         
@@ -76,19 +76,19 @@ class MetadataViewerDialog(QDialog):
         layout = QVBoxLayout(widget)
         
         # Statistics group
-        stats_group = QGroupBox("Dataset Statistics")
+        stats_group = QGroupBox("Dataset statistics")
         stats_layout = QGridLayout(stats_group)
         
         self.stats_labels = {}
         stats_items = [
-            ("Total Images:", "total_images"),
-            ("Date Range:", "date_range"),
-            ("GPS Coverage:", "gps_coverage"),
-            ("Altitude Range:", "altitude_range"),
-            ("Camera Model:", "camera_model"),
-            ("Lens Model:", "lens_model"),
-            ("Image Dimensions:", "image_dimensions"),
-            ("Processing Time:", "processing_time")
+            ("Total images:", "total_images"),
+            ("Date range:", "date_range"),
+            ("GPS coverage:", "gps_coverage"),
+            ("Altitude range:", "altitude_range"),
+            ("Camera model:", "camera_model"),
+            ("Lens model:", "lens_model"),
+            ("Image dimensions:", "image_dimensions"),
+            ("Processing time:", "processing_time")
         ]
         
         for i, (label_text, key) in enumerate(stats_items):
@@ -103,7 +103,7 @@ class MetadataViewerDialog(QDialog):
         layout.addWidget(stats_group)
         
         # Quality assessment
-        quality_group = QGroupBox("Data Quality Assessment")
+        quality_group = QGroupBox("Data quality assessment")
         quality_layout = QVBoxLayout(quality_group)
         
         self.quality_text = QTextEdit()
@@ -123,17 +123,17 @@ class MetadataViewerDialog(QDialog):
         layout = QVBoxLayout(widget)
         
         # GPS statistics
-        gps_group = QGroupBox("GPS Statistics")
+        gps_group = QGroupBox("GPS statistics")
         gps_layout = QGridLayout(gps_group)
         
         self.gps_labels = {}
         gps_items = [
-            ("Latitude Range:", "lat_range"),
-            ("Longitude Range:", "lon_range"),
-            ("Altitude Range (MSL):", "alt_range"),
-            ("Flight Height (AGL):", "agl_range"),
-            ("Survey Area:", "survey_area"),
-            ("GPS Accuracy:", "gps_accuracy")
+            ("Latitude range:", "lat_range"),
+            ("Longitude range:", "lon_range"),
+            ("Altitude range (MSL):", "alt_range"),
+            ("Flight height (AGL):", "agl_range"),
+            ("Survey area:", "survey_area"),
+            ("GPS accuracy:", "gps_accuracy")
         ]
         
         for i, (label_text, key) in enumerate(gps_items):
@@ -148,7 +148,7 @@ class MetadataViewerDialog(QDialog):
         layout.addWidget(gps_group)
         
         # GPS data sample
-        sample_group = QGroupBox("GPS Data Sample (First 20 Images)")
+        sample_group = QGroupBox("GPS data sample (first 20 images)")
         sample_layout = QVBoxLayout(sample_group)
         
         self.gps_table = QTableWidget()
@@ -166,17 +166,17 @@ class MetadataViewerDialog(QDialog):
         layout = QVBoxLayout(widget)
         
         # Camera statistics
-        camera_group = QGroupBox("Camera Parameters")
+        camera_group = QGroupBox("Camera parameters")
         camera_layout = QGridLayout(camera_group)
         
         self.camera_labels = {}
         camera_items = [
-            ("Focal Length:", "focal_length"),
-            ("Sensor Size:", "sensor_size"),
-            ("Image Resolution:", "resolution"),
-            ("Field of View:", "field_of_view"),
-            ("ISO Range:", "iso_range"),
-            ("Shutter Speed Range:", "shutter_range")
+            ("Focal length:", "focal_length"),
+            ("Sensor size:", "sensor_size"),
+            ("Image resolution:", "resolution"),
+            ("Field of view:", "field_of_view"),
+            ("ISO range:", "iso_range"),
+            ("Shutter speed range:", "shutter_range")
         ]
         
         for i, (label_text, key) in enumerate(camera_items):
@@ -191,7 +191,7 @@ class MetadataViewerDialog(QDialog):
         layout.addWidget(camera_group)
         
         # Camera data sample
-        sample_group = QGroupBox("Camera Data Sample (First 20 Images)")
+        sample_group = QGroupBox("Camera data sample (first 20 images)")
         sample_layout = QVBoxLayout(sample_group)
         
         self.camera_table = QTableWidget()
@@ -209,7 +209,7 @@ class MetadataViewerDialog(QDialog):
         layout = QVBoxLayout(widget)
         
         # Full data table
-        data_group = QGroupBox("Complete Metadata Table")
+        data_group = QGroupBox("Complete metadata table")
         data_layout = QVBoxLayout(data_group)
         
         self.full_table = QTableWidget()
@@ -268,7 +268,7 @@ class MetadataViewerDialog(QDialog):
             
             # GPS coverage
             gps_valid = df[['latitude', 'longitude']].notna().all(axis=1).sum()
-            gps_coverage = f"{gps_valid}/{len(df)} ({gps_coverage/len(df)*100:.1f}%)"
+            gps_coverage = f"{gps_valid}/{len(df)} ({gps_valid/len(df)*100:.1f}%)"
             self.stats_labels["gps_coverage"].setText(gps_coverage)
             
             # Altitude range
@@ -313,21 +313,21 @@ class MetadataViewerDialog(QDialog):
         """Load data quality assessment"""
         try:
             df = self.metadata_df
-            quality_text = "Data Quality Assessment:\n\n"
+            quality_text = "Data quality assessment:\n\n"
             
             # GPS quality
             gps_valid = df[['latitude', 'longitude']].notna().all(axis=1).sum()
-            quality_text += f"GPS Data: {gps_valid}/{len(df)} images have valid coordinates\n"
+            quality_text += f"GPS data: {gps_valid}/{len(df)} images have valid coordinates\n"
             
             # Altitude data
             if 'altitude' in df.columns:
                 alt_valid = df['altitude'].notna().sum()
-                quality_text += f"Altitude Data: {alt_valid}/{len(df)} images have altitude\n"
+                quality_text += f"Altitude data: {alt_valid}/{len(df)} images have altitude\n"
             
             # Camera parameters
             if 'focal_length_mm' in df.columns:
                 focal_valid = df['focal_length_mm'].notna().sum()
-                quality_text += f"Focal Length: {focal_valid}/{len(df)} images have focal length\n"
+                quality_text += f"Focal length: {focal_valid}/{len(df)} images have focal length\n"
             
             # Timestamp data
             if 'datetime' in df.columns:

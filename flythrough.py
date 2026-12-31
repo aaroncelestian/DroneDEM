@@ -854,7 +854,7 @@ class Video:
             self.cv = cv2.VideoWriter(str(self.temp), cv2.VideoWriter_fourcc(*"mp4v"), fps,
                                       (width, height))
             if not self.cv.isOpened():
-                raise RuntimeError("No video encoder is available. Install imageio-ffmpeg.")
+                raise RuntimeError("No movie encoder is available. Install imageio-ffmpeg.")
 
     def write(self, frame):
         if self.writer is not None:
@@ -1174,7 +1174,7 @@ def _fine_ortho_layer(ortho_path, surface_path, grid, surface, surface_valid, ex
         ortho_span = max(src.bounds.right - src.bounds.left, src.bounds.top - src.bounds.bottom)
     gsd = _survey_gsd(ortho_path, max(survey_span, ortho_span))
     fine_grid = _grid_gsd(ortho_path, gsd, margin=0.0)
-    log(f"Survey orthomosaic texture {fine_grid['cell'] * 100:.1f} cm")
+    log(f"Survey ortho texture {fine_grid['cell'] * 100:.1f} cm")
     rgb, seen = _imagery(ortho_path, fine_grid)
     seen &= _on_texture(surface_valid.astype(np.float32), grid, fine_grid) > 0.5
     if seen.any():
@@ -1272,7 +1272,7 @@ def prepare_scene(run, filled=True, landscape=True, preview=False, high=False, l
     heading = math.atan2(along[1], along[0])
     if found["ortho"] is not None:
         check()
-        progress(5, "Reading the orthomosaic")
+        progress(5, "Reading the ortho")
         log(f"Reading {found['ortho'].name}")
         surface_path = found["dsm"] or base
         if surface_path == base:
@@ -1302,12 +1302,12 @@ def prepare_scene(run, filled=True, landscape=True, preview=False, high=False, l
             fine = (None, None, None)
             if not preview:
                 check()
-                progress(6, "Draping the survey orthomosaic")
+                progress(6, "Draping the survey ortho")
                 left, bottom, right, top = grid["survey"]
                 fine = _fine_ortho_layer(
                     found["ortho"], surface_path, grid, surface, surface_valid, exaggeration,
                     max(right - left, top - bottom), log)[:3]
-            jobs.append(("orthomosaic", "Orthomosaic", Terrain(
+            jobs.append(("orthomosaic", "Ortho", Terrain(
                 surface_z, cell, texture, _placement(grid, texture_grid), light,
                 surroundings(fade_valid, cell, span), span,
                 fine_texture=fine[0], fine_placement=fine[1], fine_weight=fine[2])))
@@ -1408,7 +1408,7 @@ def build_flythrough(run, out=None, seconds=24.0, size=MOVIE_SIZE, log=print, pr
         elif job[0] == "dem" and include_dem:
             jobs.append(job)
     if not jobs:
-        raise ValueError("Choose the orthomosaic movie, the DEM movie, or both.")
+        raise ValueError("Choose the ortho movie, the DEM movie, or both.")
     exaggeration = scene["exaggeration"]
     frames = max(2, round(seconds * FPS))
     eyes, aims, fovs, banks = flight_path(
@@ -1455,16 +1455,16 @@ def build_flythrough(run, out=None, seconds=24.0, size=MOVIE_SIZE, log=print, pr
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Make fly-through videos of an orthomosaic and DEM.")
+    parser = argparse.ArgumentParser(description="Make fly-through movies of an ortho and DEM.")
     parser.add_argument("run", nargs="?", default=str(Path.home() / "DroneDEM_runs/full"),
                         help="reconstruction run folder")
-    parser.add_argument("--out", type=Path, help="folder for the videos (default: the run's products)")
-    parser.add_argument("--seconds", type=float, default=24.0, help="length of each video")
+    parser.add_argument("--out", type=Path, help="folder for the movies (default: the run's products)")
+    parser.add_argument("--seconds", type=float, default=24.0, help="length of each movie")
     parser.add_argument("--size", default="1920x1080", help="frame size, such as 1280x720")
     parser.add_argument("--high", action="store_true",
                         help="write the highest-resolution 8K movie")
     parser.add_argument("--unfilled", action="store_true",
-                        help="use the measured DEM and orthomosaic, without gap fill")
+                        help="use the measured DEM and ortho, without gap fill")
     parser.add_argument("--landscape", action="store_true",
                         help="fill the surrounding land with USGS or imported elevation and imagery")
     parser.add_argument("--auto-path", action="store_true",
@@ -1472,7 +1472,7 @@ def main():
     parser.add_argument("--no-bank", action="store_true",
                         help="keep the camera level through turns")
     parser.add_argument("--ortho-only", action="store_true",
-                        help="write only the orthomosaic movie")
+                        help="write only the ortho movie")
     parser.add_argument("--dem-only", action="store_true",
                         help="write only the DEM movie")
     args = parser.parse_args()

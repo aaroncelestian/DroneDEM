@@ -53,7 +53,7 @@ def normalize_region(region: dict) -> dict:
 
 
 def camera_footprint(camera: dict, ground_z: float) -> np.ndarray:
-    """Ground corners of one photo, in the same local metres as the camera."""
+    """Ground corners of one photo, in the same local meters as the camera."""
     rotation = np.asarray(camera["rotation"], dtype="float64")
     centre = np.asarray(camera["center"], dtype="float64")
     fx, fy, cx, cy = camera["k"]
@@ -121,7 +121,7 @@ def write_subset_model(project: Path, names: list[str], work: Path, log=print) -
     if result.stdout:
         log(result.stdout.strip())
     if result.returncode != 0:
-        raise RuntimeError(result.stderr.strip() or "Could not write the photo subset.")
+        raise RuntimeError(result.stderr.strip() or "Could not write the image subset.")
     return work
 
 
@@ -261,14 +261,14 @@ def rebuild_detail(project: Path, options: dict | None = None, log=print,
     cameras = model["cameras"]
     offset = model["offset"]
     names = photos_seeing_regions(cameras, offset, model["ground_z"], regions)
-    log(f"{len(names)} photos see the {len(regions)} highlighted area(s)")
+    log(f"{len(names)} images see the {len(regions)} highlighted area(s)")
     if len(names) < MIN_PHOTOS:
         raise runner.ReconstructionError(
-            f"Only {len(names)} photos see the highlighted areas. Draw a larger box.")
+            f"Only {len(names)} images see the highlighted areas. Draw a larger box.")
 
     work = project / "detail" / "work"
     dense = project / "detail" / "dense"
-    progress(5, "Preparing highlighted photos")
+    progress(5, "Preparing highlighted images")
     write_subset_model(project, names, work / "undistorted", log=log)
     if should_stop():
         raise runner.ReconstructionError("Stopped.")
@@ -277,7 +277,7 @@ def rebuild_detail(project: Path, options: dict | None = None, log=print,
     dense.mkdir(parents=True)
     log_path = project / "detail" / "log.txt"
     openmvs = runner.find_openmvs_bin()
-    progress(15, "Importing highlighted photos")
+    progress(15, "Importing highlighted images")
     runner._stream([openmvs / runner.openmvs_tool_name("InterfaceCOLMAP"), "-w", dense,
                     "-i", work / "undistorted", "-o", dense / "scene.mvs",
                     "--image-folder", work / "undistorted" / "images"],
@@ -333,7 +333,7 @@ def rebuild_detail(project: Path, options: dict | None = None, log=print,
             f"{region['name']} surface, {dem_cm} cm"))
         written.append(_preview_ortho(
             ortho, products / f"detail_{region['name']}_orthomosaic.png",
-            f"{region['name']} orthomosaic, {ortho_cm} cm"))
+            f"{region['name']} ortho, {ortho_cm} cm"))
         try:
             checks[region["name"]] = runner.check_detail(project, folder, model=model)
             log(runner.detail_summary(checks[region["name"]]))

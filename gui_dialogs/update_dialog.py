@@ -9,6 +9,7 @@ from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QMessageBox,
                                QProgressBar, QPushButton, QTextEdit, QVBoxLayout)
 
+from gui_support import BUTTON_SPACING, make_primary
 from updater import (UpdateError, download_update, fetch_latest_release,
                      launch_installer_after_exit)
 from version import GITHUB_RELEASES, VERSION
@@ -56,7 +57,7 @@ class UpdateDialog(QDialog):
         self.installer = None
         self.check_worker = None
         self.download_worker = None
-        self.setWindowTitle("Check for Updates")
+        self.setWindowTitle("Check for updates")
         self.resize(560, 360)
 
         layout = QVBoxLayout(self)
@@ -74,17 +75,18 @@ class UpdateDialog(QDialog):
         layout.addWidget(self.progress)
 
         buttons = QHBoxLayout()
+        buttons.setSpacing(BUTTON_SPACING)
         self.page_btn = QPushButton("Open releases")
         self.page_btn.clicked.connect(self.open_releases)
-        self.install_btn = QPushButton("Download and Install")
+        self.install_btn = make_primary(QPushButton("Download and install"))
         self.install_btn.setEnabled(False)
         self.install_btn.clicked.connect(self.start_install)
         self.close_btn = QPushButton("Close")
         self.close_btn.clicked.connect(self.reject)
         buttons.addWidget(self.page_btn)
         buttons.addStretch(1)
-        buttons.addWidget(self.install_btn)
         buttons.addWidget(self.close_btn)
+        buttons.addWidget(self.install_btn)
         layout.addLayout(buttons)
 
         self.start_check()
@@ -115,7 +117,7 @@ class UpdateDialog(QDialog):
             extra = "\nNo package for this computer is attached to that release."
             self.install_btn.setEnabled(False)
         else:
-            extra = "\nDownload and Install quits DroneDEM, then starts the installer."
+            extra = "\nDownload and install quits DroneDEM, then starts the installer."
             self.install_btn.setEnabled(True)
         self.status.setText(
             f"DroneDEM {release['version']} is available.\n"
@@ -157,7 +159,7 @@ class UpdateDialog(QDialog):
         self.close_btn.setEnabled(True)
         if reply != QMessageBox.Yes:
             self.status.setText(
-                "The installer was downloaded. Use Download and Install when you are ready to quit.")
+                "The installer was downloaded. Use Download and install when you are ready to quit.")
             self.install_btn.setEnabled(True)
             return
         try:

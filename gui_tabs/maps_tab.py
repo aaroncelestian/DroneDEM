@@ -17,16 +17,17 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDoubleSpinBox, QFi
 sys.path.append(str(Path(__file__).parent.parent))
 import reconstruction_runner as runner
 from channel_relief import build_relief
-from gui_support import ZoomPanView, existing_run, run_slug
+from gui_support import (BUTTON_SPACING, match_fields, ZoomPanView, equal_widths, existing_run, make_primary,
+                         run_slug)
 from topo_map import build_topo_map
 
 
 CHECKLIST = (
     "No project or run is loaded. Work through the tabs in this order:\n"
-    "1. Project — create or open a project and choose the photo folder\n"
-    "2. Photos — extract GPS and camera metadata\n"
+    "1. Project — create or open a project and choose the image folder\n"
+    "2. Images — extract GPS and camera metadata\n"
     "3. Flight — check coverage\n"
-    "4. Build — make the DEM and orthomosaic\n"
+    "4. Build — make the DEM and ortho\n"
     "5. Maps — review the results"
 )
 
@@ -102,41 +103,6 @@ class TopoWorker(QThread):
             self.failed.emit(str(error) or type(error).__name__)
 
 
-class FlythroughWorker(QThread):
-    """Renders fly-through videos of the orthomosaic and DEM."""
-
-    log_message = Signal(str)
-    progress_updated = Signal(int, str)
-    finished_ok = Signal(list)
-    stopped = Signal()
-    failed = Signal(str)
-
-    def __init__(self, run):
-        super().__init__()
-        self.folder = Path(run)
-        self.should_stop = False
-
-    def stop(self):
-        self.should_stop = True
-
-    def run(self):
-        try:
-            from flythrough import Stopped, build_flythrough
-        except Exception as error:
-            self.failed.emit(str(error) or type(error).__name__)
-            return
-        try:
-            written = build_flythrough(self.folder, log=self.log_message.emit,
-                                       progress=self.progress_updated.emit,
-                                       should_stop=lambda: self.should_stop,
-                                       shots=[])
-            self.finished_ok.emit([str(path) for path in written])
-        except Stopped:
-            self.stopped.emit()
-        except Exception as error:
-            self.failed.emit(str(error) or type(error).__name__)
-
-
 class OrthoCleanWorker(QThread):
     """Evens out and fills gaps in the orthomosaic."""
 
@@ -202,7 +168,8 @@ def load_table(path):
     if path.suffix.lower() == ".json":
         data = json.loads(path.read_text(encoding="utf-8"))
         if path.name == "steps.json" and isinstance(data, dict):
-            rows = [[name, str(info.get("minutes", ""))] for name, info in data.items()]
+            rows = [["Ortho" if name == "Orthomosaic" else name, str(info.get("minutes", ""))]
+                    for name, info in data.items()]
             return ["Step", "Minutes"], rows
         if path.name == "cameras_in.json" and isinstance(data, dict):
             photos = data.get("photos") or []
@@ -218,11 +185,11 @@ def load_table(path):
 
 SECTIONS = (
     "Elevation",
-    "Orthomosaic",
+    "Ortho",
     "Terrain products",
     "High resolution",
     "Checks and comparison",
-    "Videos",
+    "Movies",
     "Tables and logs",
 )
 
@@ -231,8 +198,8 @@ MAP_SECTIONS = {
     "Bare-ground hillshade": "Elevation",
     "Surface picture": "Elevation",
     "Bare-ground picture": "Elevation",
-    "Orthomosaic": "Orthomosaic",
-    "Cleaned orthomosaic": "Orthomosaic",
+    "Ortho": "Ortho",
+    "Cleaned ortho": "Ortho",
     "Relief overview": "Terrain products",
     "Bare-ground relief": "Terrain products",
     "Topographic map": "Terrain products",
@@ -240,7 +207,7 @@ MAP_SECTIONS = {
     "Feature map": "Terrain products",
     "Feature close-up": "Terrain products",
     "Coverage": "Checks and comparison",
-    "Photo placement": "Checks and comparison",
+    "Image placement": "Checks and comparison",
     "Lidar hillshade": "Checks and comparison",
     "DTM minus reference terrain": "Checks and comparison",
 }
@@ -249,7 +216,7 @@ MAP_SECTIONS = {
 def section_of(kind, label):
     """Name of the list section a product belongs in."""
     if kind == "video":
-        return "Videos"
+        return "Movies"
     if kind == "table":
         return "Tables and logs"
     if "high-resolution" in label.lower():
@@ -316,9 +283,9 @@ class ProductList(QTreeWidget):
 def _group(title):
     box = QGroupBox(title)
     grid = QGridLayout(box)
-    grid.setContentsMargins(8, 4, 8, 6)
-    grid.setHorizontalSpacing(6)
-    grid.setVerticalSpacing(4)
+    grid.setContentsMargins(8, 8, 8, 8)
+    grid.setHorizontalSpacing(BUTTON_SPACING)
+    grid.setVerticalSpacing(BUTTON_SPACING)
     return box, grid
 
 
@@ -354,23 +321,25 @@ class MapsTab(QWidget):
         layout.addWidget(description)
 
         row = QHBoxLayout()
+        row.setSpacing(BUTTON_SPACING)
         row.addWidget(QLabel("Run folder:"))
         self.run_edit = QLineEdit()
         self.run_edit.editingFinished.connect(self.reload_maps)
         row.addWidget(self.run_edit, 1)
-        browse = QPushButton("Browse...")
+        browse = QPushButton("Browse")
         browse.clicked.connect(self.browse_run)
         row.addWidget(browse)
         self.open_btn = QPushButton("Open folder")
         self.open_btn.setToolTip("Open the current run folder.")
         self.open_btn.clicked.connect(self.open_run)
         row.addWidget(self.open_btn)
-        self.export_btn = QPushButton("Export...")
+        self.export_btn = make_primary(QPushButton("Export"))
         self.export_btn.setToolTip(
             "Save preview pictures, full-resolution pictures and GIS files to a folder.")
         self.export_btn.clicked.connect(self.export_maps)
         row.addWidget(self.export_btn)
         layout.addLayout(row)
+        match_fields(self.run_edit, browse, self.open_btn, self.export_btn)
 
         self.relief_btn = QPushButton("Relief")
         self.relief_btn.setToolTip(
@@ -398,17 +367,18 @@ class MapsTab(QWidget):
         self.lidar_btn.clicked.connect(self.import_lidar)
         self.clean_btn = QPushButton("Clean ortho")
         self.clean_btn.setToolTip(
-            "Even out the brightness and colour seams between photos in the orthomosaic "
+            "Even out the brightness and colour seams between images in the ortho "
             "and fill its gaps.")
         self.clean_btn.clicked.connect(self.clean_ortho)
-        self.fly_btn = QPushButton("Fly-through")
-        self.fly_btn.setToolTip(
-            "Make 3D fly-through videos of the orthomosaic and the DEM. "
-            "The camera path and height exaggeration are chosen for you.")
-        self.fly_btn.clicked.connect(self.make_flythrough)
-        for button in (self.relief_btn, self.bare_btn, self.topo_btn, self.profile_btn, self.pit_btn,
-                       self.detail_btn, self.lidar_btn, self.clean_btn, self.fly_btn):
-            button.setMinimumHeight(30)
+        tools = (self.relief_btn, self.bare_btn, self.topo_btn, self.profile_btn, self.pit_btn,
+                 self.detail_btn, self.lidar_btn, self.clean_btn)
+        for button in tools:
+            button.setProperty("compact", True)
+        equal_widths(self.relief_btn, self.bare_btn)
+        equal_widths(self.profile_btn, self.pit_btn)
+        self.clean_btn.setText("Stop clean-up")  # leave room for the longer label
+        equal_widths(self.detail_btn, self.clean_btn)
+        self.clean_btn.setText("Clean ortho")
 
         self.relief_scale = QSpinBox()
         self.relief_scale.setRange(10, 500)
@@ -421,17 +391,17 @@ class MapsTab(QWidget):
         self.contour_interval.setSpecialValueText("Auto")
         self.contour_interval.setToolTip("Height between contour lines. Auto suits the relief.")
         self.contour_unit = QComboBox()
-        self.contour_unit.addItems(["metres", "feet"])
+        self.contour_unit.addItems(["Meters", "Feet"])
         self.contour_unit.setToolTip("Units for the contour interval and the topographic map.")
 
         controls = QHBoxLayout()
-        controls.setSpacing(8)
+        controls.setSpacing(BUTTON_SPACING)
 
         terrain, grid = _group("Terrain maps")
         grid.addWidget(self.relief_btn, 0, 0)
         grid.addWidget(self.bare_btn, 0, 1)
         grid.addWidget(QLabel("Scale:"), 0, 2)
-        grid.addWidget(self.relief_scale, 0, 3)
+        grid.addWidget(self.relief_scale, 0, 3, 1, 2)
         grid.addWidget(self.topo_btn, 1, 0, 1, 2)
         grid.addWidget(QLabel("Interval:"), 1, 2)
         grid.addWidget(self.contour_interval, 1, 3)
@@ -444,10 +414,9 @@ class MapsTab(QWidget):
         grid.addWidget(self.lidar_btn, 1, 0, 1, 2)
         controls.addWidget(analysis)
 
-        refine, grid = _group("Refine and video")
+        refine, grid = _group("Refine")
         grid.addWidget(self.detail_btn, 0, 0)
-        grid.addWidget(self.clean_btn, 0, 1)
-        grid.addWidget(self.fly_btn, 1, 0, 1, 2)
+        grid.addWidget(self.clean_btn, 1, 0)
         controls.addWidget(refine)
         controls.addStretch()
         layout.addLayout(controls)
@@ -477,8 +446,7 @@ class MapsTab(QWidget):
         video_layout.setContentsMargins(0, 0, 0, 0)
         self.video_still = ZoomPanView(placeholder="Fly-through preview")
         video_layout.addWidget(self.video_still, 1)
-        self.play_btn = QPushButton("Play video")
-        self.play_btn.setMinimumHeight(36)
+        self.play_btn = make_primary(QPushButton("Play movie"))
         self.play_btn.clicked.connect(self.play_video)
         video_layout.addWidget(self.play_btn, 0, Qt.AlignLeft)
         self.stack.addWidget(self.video_page)
@@ -597,10 +565,6 @@ class MapsTab(QWidget):
         self.pit_btn.setEnabled(surface_ready)
         self.detail_btn.setEnabled(surface_ready)
         self.lidar_btn.setEnabled(surface_ready)
-        flying = isinstance(self.worker, FlythroughWorker) and self.worker.isRunning()
-        has_dem = any((folder / "results" / name).exists()
-                      for name in ("dsm_filled.tif", "dtm_filled.tif", "dsm.tif", "dtm.tif"))
-        self.fly_btn.setEnabled(not self.worker.should_stop if flying else has_dem)
         cleaning = isinstance(self.worker, OrthoCleanWorker) and self.worker.isRunning()
         self.clean_btn.setEnabled(not self.worker.should_stop if cleaning
                                   else (folder / "results" / "orthomosaic.tif").exists())
@@ -610,7 +574,7 @@ class MapsTab(QWidget):
             extra = " Build is still running; new files appear here as they are written." if self.watching else ""
             counts = [f"{len(maps)} maps"]
             if videos:
-                counts.append(f"{len(videos)} videos")
+                counts.append(f"{len(videos)} movies")
             counts.append(f"{len(tables)} tables")
             self.status_label.setText(f"{', '.join(counts)} in {folder.name}.{extra}")
             row = 0
@@ -663,7 +627,7 @@ class MapsTab(QWidget):
                 self.video_still.show_message(path.name)
             else:
                 self.video_still.set_pixmap(pixmap, fit=True)
-            self.play_btn.setToolTip(f"Open {path.name} in your video player.")
+            self.play_btn.setToolTip(f"Open {path.name} in your movie player.")
             return
         headers, content = load_table(path)
         if headers is None:
@@ -735,7 +699,7 @@ class MapsTab(QWidget):
         self.status_label.setText("Making the topographic map...")
         self.progress_updated.emit(10, "Making the topographic map")
         self.worker = TopoWorker(folder, self.contour_interval.value() or None,
-                                 self.contour_unit.currentText() == "feet")
+                                 self.contour_unit.currentText() == "Feet")
         self.worker.log_message.connect(self.log_message.emit)
         self.worker.finished_ok.connect(self.on_topo_done)
         self.worker.failed.connect(self.on_topo_failed)
@@ -762,7 +726,7 @@ class MapsTab(QWidget):
         if isinstance(self.worker, OrthoCleanWorker) and self.worker.isRunning():
             self.worker.stop()
             self.clean_btn.setEnabled(False)
-            self.status_label.setText("Stopping the orthomosaic clean-up...")
+            self.status_label.setText("Stopping the ortho clean-up...")
             return
         folder = self.run_folder()
         if not folder.is_dir():
@@ -776,8 +740,8 @@ class MapsTab(QWidget):
         if not dialog.exec():
             return
         self.clean_btn.setText("Stop clean-up")
-        self.status_label.setText("Cleaning up the orthomosaic...")
-        self.progress_updated.emit(1, "Cleaning up the orthomosaic")
+        self.status_label.setText("Cleaning up the ortho...")
+        self.progress_updated.emit(1, "Cleaning up the ortho")
         self.worker = OrthoCleanWorker(folder, dialog.options())
         self.worker.log_message.connect(self.log_message.emit)
         self.worker.progress_updated.connect(self.on_work_progress)
@@ -795,76 +759,27 @@ class MapsTab(QWidget):
     def on_clean_done(self, _out):
         self._end_clean()
         for row, (_, label, _) in enumerate(self.items):
-            if label == "Cleaned orthomosaic":
+            if label == "Cleaned ortho":
                 self.map_list.setCurrentRow(row)
                 break
         self.status_label.setText(
-            "Cleaned orthomosaic is ready. The full-resolution file is results/orthomosaic_clean.tif.")
-        self.log_message.emit("Orthomosaic clean-up finished")
+            "Cleaned ortho is ready. The full-resolution file is results/orthomosaic_clean.tif.")
+        self.log_message.emit("Ortho clean-up finished")
 
     def on_clean_stopped(self):
         self._end_clean()
-        self.status_label.setText("Orthomosaic clean-up stopped.")
-        self.log_message.emit("Orthomosaic clean-up stopped")
+        self.status_label.setText("Ortho clean-up stopped.")
+        self.log_message.emit("Ortho clean-up stopped")
 
     def on_clean_failed(self, message):
         self._end_clean()
         self.status_label.setText(message.splitlines()[0])
-        QMessageBox.critical(self, "Orthomosaic clean-up failed", message)
-
-    def make_flythrough(self):
-        if isinstance(self.worker, FlythroughWorker) and self.worker.isRunning():
-            self.worker.stop()
-            self.fly_btn.setEnabled(False)
-            self.status_label.setText("Stopping the fly-through...")
-            return
-        folder = self.run_folder()
-        if not folder.is_dir():
-            QMessageBox.warning(self, "No run", "Choose a finished reconstruction run.")
-            return
-        if self.busy():
-            return
-        self.fly_btn.setText("Stop fly-through")
-        self.status_label.setText("Making fly-through videos...")
-        self.progress_updated.emit(1, "Making fly-through videos")
-        self.worker = FlythroughWorker(folder)
-        self.worker.log_message.connect(self.log_message.emit)
-        self.worker.progress_updated.connect(self.on_work_progress)
-        self.worker.finished_ok.connect(self.on_flythrough_done)
-        self.worker.stopped.connect(self.on_flythrough_stopped)
-        self.worker.failed.connect(self.on_flythrough_failed)
-        self.worker.start()
+        QMessageBox.critical(self, "Ortho clean-up failed", message)
 
     def on_work_progress(self, percent, text):
         self.progress_updated.emit(percent, text)
         if not getattr(self.worker, "should_stop", False):
             self.status_label.setText(f"{text}... {percent}%")
-
-    def _end_flythrough(self):
-        self.worker.wait()
-        self.fly_btn.setText("Fly-through")
-        self.progress_updated.emit(-1, "")
-        self.reload_maps()
-
-    def on_flythrough_done(self, written):
-        self._end_flythrough()
-        for row, (kind, _, _) in enumerate(self.items):
-            if kind == "video":
-                self.map_list.setCurrentRow(row)
-                break
-        folder = Path(written[0]).parent if written else self.run_folder() / "products"
-        self.status_label.setText(f"Fly-through videos are ready in {folder}")
-        self.log_message.emit("Fly-through finished")
-
-    def on_flythrough_stopped(self):
-        self._end_flythrough()
-        self.status_label.setText("Fly-through stopped.")
-        self.log_message.emit("Fly-through stopped")
-
-    def on_flythrough_failed(self, message):
-        self._end_flythrough()
-        self.status_label.setText(message.splitlines()[0])
-        QMessageBox.critical(self, "Fly-through failed", message)
 
     def play_video(self):
         row = self.map_list.currentRow()

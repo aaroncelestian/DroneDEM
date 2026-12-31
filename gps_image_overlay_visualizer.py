@@ -481,7 +481,7 @@ class GPSImageOverlayVisualizer:
         # Create comparison report
         comparison_report = self._create_coordinate_comparison_report(precision_analysis, output_dir)
         
-        logger.info("✅ Coordinate system comparison maps completed")
+        logger.info("Coordinate system comparison maps completed")
         
         return {
             'geographic_map': geographic_path,
@@ -793,7 +793,7 @@ def main():
             image_size=(80, 80)
         )
         
-        print("✅ Coordinate system comparison completed:")
+        print("Coordinate system comparison completed:")
         print(f"  Geographic map: {comparison_results['geographic_map']}")
         print(f"  UTM map: {comparison_results['utm_map']}")
         print(f"  Comparison report: {comparison_results['comparison_report']}")
@@ -807,7 +807,7 @@ def main():
         
         # Print key findings
         analysis = comparison_results['precision_analysis']
-        print("\n🔍 Key Findings:")
+        print("\nKey Findings:")
         print(f"  UTM X precision: {analysis['utm_precision']['x_min_diff']:.3f} meters")
         print(f"  UTM Y precision: {analysis['utm_precision']['y_min_diff']:.3f} meters")
         print(f"  Geographic mean spacing: {analysis['spacing_analysis']['geographic_mean_spacing']:.2f} meters")

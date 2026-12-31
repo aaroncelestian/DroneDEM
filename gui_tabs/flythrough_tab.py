@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QButtonGroup
 
 import reconstruction_runner as runner
 from flythrough_gl import TerrainGLView
-from gui_support import existing_run, run_slug
+from gui_support import match_fields, BUTTON_SPACING, BUTTON_STYLE, existing_run, make_primary, run_slug
 
 
 def _ortho_preview(run, filled=True, longest=800):
@@ -228,7 +228,7 @@ class PathMapView(QLabel):
         self.setAlignment(Qt.AlignCenter)
         self.setWordWrap(True)
         self.setStyleSheet("background: #1c2228; color: #d7dee6;")
-        self.setText("The 3D flight path will appear here on the orthomosaic.")
+        self.setText("The 3D flight path will appear here on the ortho.")
         self.setCursor(Qt.OpenHandCursor)
         self._rgb = None
         self._bounds = None
@@ -249,7 +249,7 @@ class PathMapView(QLabel):
             self._rgb = None
             self._bounds = None
             self._terrain = None
-            self.setText("No orthomosaic is available for the path map.")
+            self.setText("No ortho is available for the path map.")
             return
         self._rgb = np.ascontiguousarray(rgb)
         self._bounds = bounds
@@ -593,7 +593,7 @@ AUTO_NOTE = ("One flight planned from the shape and slope of the survey. It open
              "whole area, sweeps low along its length, then pulls back out.")
 AUTO_HINT = "Automatic flight. Click Preview to watch it, or choose Manual to place your own shots."
 
-TAB_STYLE = """
+TAB_STYLE = BUTTON_STYLE + """
 QLabel#sectionTitle { font-weight: 600; color: #2b333b; }
 QLabel#muted, QLabel#fieldLabel { color: #6b747d; }
 QLabel#fieldLabel { font-size: 11px; }
@@ -601,7 +601,7 @@ QFrame#divider { background-color: #d5d9dd; border: none; }
 QScrollArea#flySide, QWidget#flySideBody { background: transparent; border: none; }
 QToolButton#modeButton {
     border: 1px solid #c9ced3; background: #f4f5f6; color: #2b333b;
-    padding: 4px 10px; margin: 0;
+    padding: 0 10px; margin: 0; min-height: 28px; max-height: 28px; font-size: 13px;
 }
 QToolButton#modeButton:hover { background: #e9ecef; }
 QToolButton#modeButton:checked { background: #2f6fb3; border-color: #2f6fb3; color: white; }
@@ -612,19 +612,6 @@ QToolButton#modeButton[edge="right"] { border-top-right-radius: 5px; border-bott
 QToolButton#flatToggle { border: none; background: transparent; color: #2b333b;
                          padding: 3px 2px; font-size: 13px; }
 QToolButton#flatToggle:hover { color: #2f6fb3; }
-QPushButton#primaryButton {
-    background: #2f6fb3; color: white; border: none; border-radius: 5px;
-    padding: 6px 10px; font-weight: 600;
-}
-QPushButton#primaryButton:hover { background: #285f9a; }
-QPushButton#primaryButton:disabled { background: #b9c6d4; }
-QPushButton#playButton {
-    background: #f4f5f6; color: #2b333b; border: 1px solid #c9ced3; border-radius: 5px;
-    padding: 5px 12px;
-}
-QPushButton#playButton:hover { background: #e9ecef; }
-QPushButton#playButton:disabled { color: #a0a6ac; }
-QPushButton#playButton::menu-indicator { image: none; width: 0; }
 QSplitter::handle { background: #e3e6e9; }
 QToolButton#flatToggle:disabled { color: #b4b9be; }
 """
@@ -670,7 +657,7 @@ CAMERA_FIELDS = (
     ("fov", "Zoom / wide", 20, 90, "°"),
 )
 FIELD_RANGE = {key: (low, high) for key, _, low, high, _ in CAMERA_FIELDS}
-# Shots are stored in survey metres and shown as latitude and longitude.
+# Shots are stored in survey meters and shown as latitude and longitude.
 POSITION_FIELDS = ("latitude", "longitude")
 SHOT_KEYS = ("easting", "northing", *(k for k in FIELD_RANGE if k not in POSITION_FIELDS))
 FIELD_DEFAULT = {"fov": 58.0, "bank": 0.0}
@@ -714,7 +701,7 @@ class _Spin(QDoubleSpinBox):
         self.setRange(*FIELD_RANGE[key])
         if key in POSITION_FIELDS:
             self.setDecimals(6)
-            self.setSingleStep(0.00001)  # about a metre
+            self.setSingleStep(0.00001)  # about a meter
         else:
             self.setDecimals(1)
             self.setSingleStep(1.0)
@@ -842,26 +829,27 @@ class FlythroughTab(QWidget):
         self.setup_panel = QWidget()
         setup = QHBoxLayout(self.setup_panel)
         setup.setContentsMargins(0, 0, 0, 0)
+        setup.setSpacing(BUTTON_SPACING)
         self.run_edit = QLineEdit()
         self.run_edit.setPlaceholderText("Run folder")
         self.run_edit.setMinimumWidth(160)
         self.run_edit.textChanged.connect(self._update_setup_label)
         self.run_edit.returnPressed.connect(self.load_scene)
         setup.addWidget(self.run_edit, 1)
-        browse = QPushButton("Browse...")
+        browse = QPushButton("Browse")
         browse.clicked.connect(self.browse_run)
         setup.addWidget(browse)
         self.filled_check = QCheckBox("Filled maps")
         self.filled_check.setChecked(True)
         self.filled_check.setToolTip(
-            "On: gap-filled DEM, and the cleaned orthomosaic if it exists. "
-            "Off: the measured DEM and the original orthomosaic.")
+            "On: gap-filled DEM, and the cleaned ortho if it exists. "
+            "Off: the measured DEM and the original ortho.")
         self.landscape_check = QCheckBox("Landscape")
         self.landscape_check.setChecked(True)
         self.landscape_check.setToolTip(
             "Fill the land around the survey with USGS 3DEP elevation and NAIP aerial imagery, "
             "or with files you import. Google Earth imagery cannot be used here.")
-        self.import_btn = QPushButton("Import...")
+        self.import_btn = QPushButton("Import")
         self.import_btn.setToolTip("Use your own elevation and imagery around the survey.")
         self.import_btn.clicked.connect(self.import_landscape)
         self.filled_check.toggled.connect(self.on_options_changed)
@@ -872,6 +860,7 @@ class FlythroughTab(QWidget):
         self.load_btn = QPushButton("Load scene")
         self.load_btn.clicked.connect(self.load_scene)
         setup.addWidget(self.load_btn)
+        match_fields(self.run_edit, browse, self.import_btn, self.load_btn)
         self.setup_panel.hide()
         self.setup_toggle.toggled.connect(self.setup_panel.setVisible)
         layout.addWidget(self.setup_panel)
@@ -1020,7 +1009,7 @@ class FlythroughTab(QWidget):
         self.shot_hint.setWordWrap(True)
         side_layout.addWidget(self.shot_hint)
         shot_row = QHBoxLayout()
-        shot_row.setSpacing(4)
+        shot_row.setSpacing(6)
         self.add_btn = QPushButton("Add shot")
         self.add_btn.setToolTip("Add a new shot after the selected one.")
         self.add_btn.clicked.connect(self.add_shot)
@@ -1031,7 +1020,9 @@ class FlythroughTab(QWidget):
         self.preview_btn.setToolTip("Fly the path in the preview.")
         self.preview_btn.clicked.connect(self.preview_path)
         for button in (self.add_btn, self.remove_btn, self.preview_btn):
-            shot_row.addWidget(button)
+            button.setProperty("compact", True)
+            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            shot_row.addWidget(button, 1)
         side_layout.addLayout(shot_row)
 
         side_layout.addWidget(_divider())
@@ -1110,15 +1101,14 @@ class FlythroughTab(QWidget):
         outer.addWidget(self.dem_movie_check)
 
         action_row = QHBoxLayout()
-        self.movie_btn = QPushButton("Make movie")
-        self.movie_btn.setObjectName("primaryButton")
-        self.movie_btn.setToolTip("Write the orthomosaic movie at the chosen resolution.")
+        action_row.setSpacing(BUTTON_SPACING)
+        self.movie_btn = make_primary(QPushButton("Make movie"))
+        self.movie_btn.setToolTip("Write the ortho movie at the chosen resolution.")
         self.movie_btn.clicked.connect(self.make_movie)
         self.play_btn = QPushButton("Play  ▾")
-        self.play_btn.setObjectName("playButton")
         self.play_btn.setToolTip("Open the newest movie.")
         play_menu = QMenu(self.play_btn)
-        self.play_ortho_action = play_menu.addAction("Orthomosaic movie", self.play_movie)
+        self.play_ortho_action = play_menu.addAction("Ortho movie", self.play_movie)
         self.play_dem_action = play_menu.addAction("DEM movie", self.play_dem_movie)
         self.play_btn.setMenu(play_menu)
         action_row.addWidget(self.movie_btn, 1)

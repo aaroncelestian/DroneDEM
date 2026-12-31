@@ -89,26 +89,26 @@ QUALITY_LEVELS = {"low": 3, "medium": 2, "high": 1, "ultra": 0}
 # Suggested map cells follow the matching scale of each point-cloud kind.
 QUALITY_INFO = {
     "low": {
-        "label": "Low: photos reduced 8×",
-        "detail": "Fast overview cloud. OpenMVS scales the photos down three times before matching.",
+        "label": "Low: images reduced 8×",
+        "detail": "Fast overview cloud. OpenMVS scales the images down three times before matching.",
         "dem_cm": 40,
         "ortho_cm": 20,
     },
     "medium": {
-        "label": "Medium: photos reduced 4×",
-        "detail": "OpenMVS scales the photos down twice before matching.",
+        "label": "Medium: images reduced 4×",
+        "detail": "OpenMVS scales the images down twice before matching.",
         "dem_cm": 20,
         "ortho_cm": 10,
     },
     "high": {
-        "label": "High: photos reduced 2×",
-        "detail": "Default cloud. OpenMVS matches the photos at half resolution.",
+        "label": "High: images reduced 2×",
+        "detail": "Default cloud. OpenMVS matches the images at half resolution.",
         "dem_cm": 10,
         "ortho_cm": 5,
     },
     "ultra": {
-        "label": "Ultra: full photo resolution",
-        "detail": "Finest cloud. OpenMVS matches the photographs at full resolution.",
+        "label": "Ultra: full image resolution",
+        "detail": "Finest cloud. OpenMVS matches the images at full resolution.",
         "dem_cm": 3,
         "ortho_cm": 3,
     },
@@ -133,7 +133,7 @@ KNOWN_LENSES = {("FC8482", 4032, 2268): [2894.0, 2894.0, 2016.0, 1134.0, 0.0936,
 USER_CAMERAS = app_support_dir() / "user_cameras.json"
 LEGACY_USER_CAMERAS = HERE / "user_cameras.json"
 CAMERA_PRESETS = {
-    "Estimate from photos": {"mode": "estimate"},
+    "Estimate from images": {"mode": "estimate"},
     "DJI Mini 4 Pro": {
         "mode": "fixed", "sensor_width_mm": 9.7, "focal_length_mm": 6.72,
         "k1": 0.0936, "k2": -0.095, "p1": 0.0, "p2": 0.0,
@@ -154,7 +154,7 @@ class ReconstructionError(RuntimeError):
 
 @dataclass
 class Selection:
-    """Which photos to use. Distances are metres in the CSV's UTM zone."""
+    """Which photos to use. Distances are meters in the CSV's UTM zone."""
     center: Optional[tuple] = None
     half_size: float = 155.0
     flights: Optional[tuple] = None
@@ -175,12 +175,12 @@ PRODUCT_MAPS = (
     ("Bare-ground hillshade", "products/dtm_filled_hillshade.png"),
     ("Surface picture", "products/dsm_filled_picture.png"),
     ("Bare-ground picture", "products/dtm_filled_picture.png"),
-    ("Orthomosaic", "products/orthomosaic.png"),
-    ("Cleaned orthomosaic", "products/orthomosaic_clean.png"),
+    ("Ortho", "products/orthomosaic.png"),
+    ("Cleaned ortho", "products/orthomosaic_clean.png"),
     ("Coverage", "products/coverage.png"),
     ("Lidar hillshade", "products/lidar_hillshade.png"),
     ("DTM minus reference terrain", "products/dtm_minus_terrain.png"),
-    ("Photo placement", "products/photo_placement.png"),
+    ("Image placement", "products/photo_placement.png"),
     ("Relief overview", "products/fullres/channel_relief_overview.png"),
     ("Bare-ground relief", "products/bare_ground/channel_relief_overview.png"),
     ("Topographic map", "products/topo_map.png"),
@@ -195,10 +195,10 @@ def survey_selection(survey: pd.DataFrame, mode: str = "all", half_size: float =
     if mode == "all":
         return Selection()
     if mode != "test":
-        raise ReconstructionError(f"Unknown photo selection: {mode}")
+        raise ReconstructionError(f"Unknown image selection: {mode}")
     photos = select_photos(survey, Selection())
     if photos.empty:
-        raise ReconstructionError("No usable nadir photos were found in this survey.")
+        raise ReconstructionError("No usable nadir images were found in this survey.")
     return Selection(center=(float(photos["utm_x"].median()), float(photos["utm_y"].median())),
                      half_size=float(half_size))
 
@@ -219,7 +219,7 @@ def product_maps(project: Path) -> list:
         found.append((f"{name} high-resolution surface", path))
     for path in sorted((project / "products").glob("detail_*_orthomosaic.png")):
         name = path.name[len("detail_"):-len("_orthomosaic.png")]
-        found.append((f"{name} high-resolution orthomosaic", path))
+        found.append((f"{name} high-resolution ortho", path))
     if not any(label == "Surface hillshade" for label, _ in found):
         fallback = project / "products" / "dsm_hillshade.png"
         if fallback.exists():
@@ -232,7 +232,7 @@ def product_maps(project: Path) -> list:
 
 
 PRODUCT_TABLES = (
-    ("Prepared photos", "cameras_in.json"),
+    ("Prepared images", "cameras_in.json"),
     ("Build steps", "steps.json"),
     ("Check results", "check.json"),
     ("Elevation profiles", "products/topo_transects.csv"),
@@ -242,7 +242,7 @@ PRODUCT_TABLES = (
 
 
 PRODUCT_VIDEOS = (
-    ("Orthomosaic fly-through", "products/flythrough_orthomosaic.mp4"),
+    ("Ortho fly-through", "products/flythrough_orthomosaic.mp4"),
     ("DEM fly-through", "products/flythrough_dem.mp4"),
 )
 
@@ -271,7 +271,7 @@ def check_summary(result: dict) -> str:
     """Short plain-language report of the numeric checks."""
     lines = [
         f"{'Passed' if result['passes_numeric_checks'] else 'Did not pass'} the numeric checks.",
-        f"Placed {result['placed_in_largest_model']} of {result['photos']} photos "
+        f"Placed {result['placed_in_largest_model']} of {result['photos']} images "
         f"({result['placed_fraction']:.1%}), error {result['reprojection_error_px']} px.",
         f"Horizontal residual median: {result['horizontal_residual_median_m']} m.",
     ]
@@ -329,7 +329,7 @@ def _terrain_summary(terrain: Optional[dict]) -> list:
 def detail_summary(detail: dict) -> str:
     """Plain-language report of the errors for one high-resolution area."""
     lines = [f"High-resolution area {detail['name']}: {detail['resolution_m']} m cells, "
-             f"seen by {detail['photos']} photos."]
+             f"seen by {detail['photos']} images."]
     lines.extend(_camera_summary(detail))
     lines.extend(_terrain_summary(detail.get("against_usgs")))
     scatter = detail.get("local_scatter")
@@ -570,10 +570,10 @@ def prepare_project(photos: pd.DataFrame, project: Path, survey: Optional[pd.Dat
     height at the launch point. If that is missing, GPS altitude is used.
     """
     if photos.empty:
-        raise ReconstructionError("No photos match this selection.")
+        raise ReconstructionError("No images match this selection.")
     missing = [p for p in photos["filepath"] if not Path(p).is_file()]
     if missing:
-        raise ReconstructionError(f"{len(missing)} selected photos are missing, e.g. {missing[0]}")
+        raise ReconstructionError(f"{len(missing)} selected images are missing, e.g. {missing[0]}")
 
     project = Path(project)
     images = project / "images"
@@ -603,14 +603,14 @@ def prepare_project(photos: pd.DataFrame, project: Path, survey: Optional[pd.Dat
                 image.convert("RGB").save(partial, format="JPEG", quality=95, subsampling=0)
             partial.replace(dst)
 
-    log(f"Preparing {len(jobs)} photos in {images}")
+    log(f"Preparing {len(jobs)} images in {images}")
     with ThreadPoolExecutor(max_workers=6) as pool:
         for done, _ in enumerate(pool.map(work, jobs), 1):
             progress(done, len(jobs))
             if done % 100 == 0:
-                log(f"  {done}/{len(jobs)} photos ready")
+                log(f"  {done}/{len(jobs)} images ready")
     if should_stop():
-        raise ReconstructionError("Stopped while preparing photos.")
+        raise ReconstructionError("Stopped while preparing images.")
 
     crs = survey_crs(float(photos["latitude"].median()), float(photos["longitude"].median()))
     x, y = _project_xy(photos["latitude"], photos["longitude"], crs)
@@ -630,7 +630,7 @@ def prepare_project(photos: pd.DataFrame, project: Path, survey: Optional[pd.Dat
         source = "GPS altitude"
         log(f"WARNING: no reference launch elevation ({error}). Using GPS altitude instead.")
     if pd.isna(heights).any():
-        raise ReconstructionError("Some selected photos have no height. Extract the metadata again.")
+        raise ReconstructionError("Some selected images have no height. Extract the metadata again.")
     log(f"Camera heights: {source}")
 
     for name, lat, lon, alt in zip(names, photos["latitude"], photos["longitude"], heights):
@@ -644,7 +644,7 @@ def prepare_project(photos: pd.DataFrame, project: Path, survey: Optional[pd.Dat
         lens = KNOWN_LENSES.get((model, *size))
     if camera and camera.get("mode") == "estimate":
         lens = None
-        log("Camera settings: estimate focal length and distortion from the photos.")
+        log("Camera settings: estimate focal length and distortion from the images.")
     elif lens is None:
         log(f"WARNING: no calibrated lens for {model} at {size[0]} x {size[1]}. "
             "COLMAP will estimate the camera; the surface may be domed.")
@@ -761,25 +761,26 @@ def run_reconstruction(project: Path, options: Optional[dict] = None, log: Log =
     def do(name, recipe, files, action):
         """Skip a step whose inputs have not changed since it last finished."""
         if state.get(name, {}).get("recipe") == recipe and all(f.exists() for f in files):
-            log(f"{name}: already done")
+            label = "Ortho" if name == "Orthomosaic" else name  # keep the saved step name
+            log(f"{label}: already done")
             if on_step:
                 on_step(name)
             return
         state.pop(name, None)
         started = time.time()
-        log(f"{name}: started")
+        log(f"{label}: started")
         action()
         if should_stop():
             raise ReconstructionError("Stopped. Run it again to continue from the last "
                                       "finished step.")
         missing = [str(f) for f in files if not f.exists()]
         if missing:
-            raise ReconstructionError(f"{name} finished but did not write {', '.join(missing)}. "
+            raise ReconstructionError(f"{label} finished but did not write {', '.join(missing)}. "
                                       f"See {log_path}")
         minutes = round((time.time() - started) / 60, 1)
         state[name] = {"recipe": recipe, "minutes": minutes}
         state_path.write_text(json.dumps(state, indent=1))
-        log(f"{name}: finished in {minutes} min")
+        log(f"{label}: finished in {minutes} min")
         if on_step:
             on_step(name)
 
@@ -788,9 +789,9 @@ def run_reconstruction(project: Path, options: Optional[dict] = None, log: Log =
             placed = re.match(r"\[PLACED\] (\d+)", text)
             if placed:
                 count = min(int(placed[1]), total)  # COLMAP may retry a photo
-                progress(10 + int(35 * min(count / total, 1)), f"Placing photos {count}/{total}")
+                progress(10 + int(35 * min(count / total, 1)), f"Placing images {count}/{total}")
                 if count % 100 == 0 and count < total:
-                    log(f"  {count}/{total} photos placed")
+                    log(f"  {count}/{total} images placed")
             elif text.startswith("[STEP]"):
                 stage = text.split()[-1]
                 log(f"  {stage}")
@@ -844,7 +845,7 @@ def run_reconstruction(project: Path, options: Optional[dict] = None, log: Log =
         surface_products.make_orthomosaic(
             project / "undistorted" / "images", model["cameras"], model["offset"],
             outputs["dsm"], outputs["orthophoto"], options["ortho_cm"] / 100, log=log,
-            progress=lambda n, of: progress(86 + int(13 * n / of), f"Orthomosaic {n}/{of} tiles"),
+            progress=lambda n, of: progress(86 + int(13 * n / of), f"Ortho {n}/{of} tiles"),
             should_stop=should_stop)
 
     recipe = {"cameras": settings}
@@ -1187,7 +1188,7 @@ def check_results(project: Path) -> dict:
 
 
 def _read_raster(path: Path, max_side: int = 3000):
-    """Read band 1 downsampled, as a masked float array, with its pixel size in metres."""
+    """Read band 1 downsampled, as a masked float array, with its pixel size in meters."""
     import rasterio
     from rasterio.enums import Resampling
 
@@ -1322,7 +1323,7 @@ def _orthomosaic_preview(source: Path, folder: Path, plt, name: str) -> Path:
         bounds = src.bounds
     fig, ax = plt.subplots(figsize=(9, 8))
     ax.imshow(np.dstack([rgb, mask]), extent=(bounds.left, bounds.right, bounds.bottom, bounds.top))
-    ax.set(title=f"Orthomosaic: {name}", xlabel="Easting (m)", ylabel="Northing (m)")
+    ax.set(title=f"Ortho: {name}", xlabel="Easting (m)", ylabel="Northing (m)")
     ax.ticklabel_format(useOffset=False, style="plain")
     ax.grid(False)
     path = folder / "orthomosaic.png"
@@ -1355,7 +1356,7 @@ def _coverage_map(project: Path, folder: Path, plt) -> Path:
         grid[j - low[1], i - low[0]] = n
     return _map_image(plt, grid, (*(low * cell), *(high * cell)), folder / "coverage.png",
                       f"Coverage from solved cameras: {project.name}",
-                      "Photos seeing each spot", origin="lower", cmap="viridis", vmin=1, vmax=12)
+                      "Images seeing each spot", origin="lower", cmap="viridis", vmin=1, vmax=12)
 
 
 def _cells_in_quad(quad: np.ndarray, cell: float) -> Iterable[tuple]:
@@ -1384,7 +1385,7 @@ def main() -> int:
     parser.add_argument("--quality", choices=list(QUALITY_LEVELS),
                         help="point-cloud kind: low, medium, high or ultra")
     parser.add_argument("--dem-cm", type=int, help="DSM cell size in cm")
-    parser.add_argument("--ortho-cm", type=int, help="orthomosaic pixel size in cm")
+    parser.add_argument("--ortho-cm", type=int, help="ortho pixel size in cm")
     parser.add_argument("--out", type=Path, help="folder for exported maps")
     parser.add_argument("--kind", action="append", choices=["preview", "picture", "gis"],
                         help="export preview pictures, full-resolution pictures or GIS files")
@@ -1404,7 +1405,7 @@ def main() -> int:
         elif args.action == "prepare":
             survey = load_metadata(args.metadata)
             photos = select_photos(survey, PRESETS[args.preset])
-            log(f"{len(photos)} photos, by flight: "
+            log(f"{len(photos)} images, by flight: "
                 f"{photos['flight'].value_counts().sort_index().to_dict()}")
             prepare_project(photos, project, survey, log=log)
             log(f"Ready: {project}")

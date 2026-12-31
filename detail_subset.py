@@ -37,14 +37,14 @@ def write_subset_model(project: Path, names: list[str], work: Path) -> int:
             dropped += 1
     kept = [reconstruction.image(image_id).name for image_id in reconstruction.reg_image_ids()]
     if len(kept) < MIN_PHOTOS:
-        raise RuntimeError(f"Only {len(kept)} placed photos see the highlighted areas.")
+        raise RuntimeError(f"Only {len(kept)} placed images see the highlighted areas.")
     reconstruction.write_binary(str(sparse))
     for name in kept:
         src = source / "images" / name
         if not src.exists():
-            raise FileNotFoundError(f"Undistorted photo is missing: {name}")
+            raise FileNotFoundError(f"Undistorted image is missing: {name}")
         (images / name).symlink_to(src.resolve())
-    print(f"Subset model: {len(kept)} photos kept, {dropped} left out", flush=True)
+    print(f"Subset model: {len(kept)} images kept, {dropped} left out", flush=True)
     return len(kept)
 
 

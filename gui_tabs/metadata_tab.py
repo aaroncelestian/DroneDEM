@@ -18,6 +18,7 @@ import pandas as pd
 # Import the metadata extractor
 sys.path.append(str(Path(__file__).parent.parent))
 from dng_metadata_extractor import DroneMetadataExtractor
+from gui_support import match_fields, BUTTON_SPACING, button_row, make_primary
 
 class MetadataExtractionWorker(QThread):
     """Worker thread for metadata extraction"""
@@ -71,7 +72,7 @@ class MetadataExtractionWorker(QThread):
                 return
             
             self.progress_updated.emit(100, "Metadata extraction completed")
-            self.log_message.emit("✅ Metadata extraction completed successfully")
+            self.log_message.emit("Metadata extraction completed successfully")
             
             # Print summary
             extractor.print_summary(df)
@@ -105,28 +106,29 @@ class MetadataExtractionTab(QWidget):
         layout = QVBoxLayout(self)
         
         # Header
-        header_label = QLabel("Photos")
+        header_label = QLabel("Images")
         header_label.setFont(QFont("Arial", 16, QFont.Bold))
         layout.addWidget(header_label)
         
         # Description
-        desc_label = QLabel("Extract GPS, height and camera data from drone photos. "
+        desc_label = QLabel("Extract GPS, height and camera data from drone images. "
                             "JPG, DNG and other RAW files are accepted, in any folder layout. "
-                            "The Build tab uses this table to place every photo.")
+                            "The Build tab uses this table to place every image.")
         desc_label.setWordWrap(True)
         layout.addWidget(desc_label)
         
         # Input settings group
-        input_group = QGroupBox("Input Settings")
+        input_group = QGroupBox("Input settings")
         input_layout = QGridLayout(input_group)
+        input_layout.setSpacing(BUTTON_SPACING)
         
         # Image directory
-        input_layout.addWidget(QLabel("Image Directory:"), 0, 0)
+        input_layout.addWidget(QLabel("Image directory:"), 0, 0)
         self.image_dir_edit = QLineEdit()
-        self.image_dir_edit.setPlaceholderText("Select directory containing drone photos...")
+        self.image_dir_edit.setPlaceholderText("Select directory containing drone images...")
         input_layout.addWidget(self.image_dir_edit, 0, 1)
         
-        browse_btn = QPushButton("Browse...")
+        browse_btn = QPushButton("Browse")
         browse_btn.clicked.connect(self.browse_image_directory)
         input_layout.addWidget(browse_btn, 0, 2)
         
@@ -136,56 +138,51 @@ class MetadataExtractionTab(QWidget):
         self.output_csv_edit.setText("image_metadata.csv")
         input_layout.addWidget(self.output_csv_edit, 1, 1)
         
-        browse_csv_btn = QPushButton("Browse...")
+        browse_csv_btn = QPushButton("Browse")
         browse_csv_btn.clicked.connect(self.browse_output_csv)
         input_layout.addWidget(browse_csv_btn, 1, 2)
         
         layout.addWidget(input_group)
+        match_fields(self.image_dir_edit, self.output_csv_edit, browse_btn, browse_csv_btn)
         
         camera_group = QGroupBox("Camera")
         camera_layout = QGridLayout(camera_group)
-        self.camera_label = QLabel("Camera: choose a photo folder to detect it.")
+        camera_layout.setSpacing(BUTTON_SPACING)
+        camera_layout.setColumnStretch(1, 1)
+        camera_layout.setColumnStretch(3, 1)
+        self.camera_label = QLabel("Camera: choose an image folder to detect it.")
         self.camera_label.setWordWrap(True)
         camera_layout.addWidget(self.camera_label, 0, 0, 1, 4)
-        camera_layout.addWidget(QLabel("Sensor Width (mm):"), 1, 0)
+        camera_layout.addWidget(QLabel("Sensor width (mm):"), 1, 0)
         self.sensor_width_spin = QDoubleSpinBox()
         self.sensor_width_spin.setRange(1.0, 50.0)
         self.sensor_width_spin.setValue(9.7)
         self.sensor_width_spin.setDecimals(2)
         camera_layout.addWidget(self.sensor_width_spin, 1, 1)
-        camera_layout.addWidget(QLabel("Sensor Height (mm):"), 1, 2)
+        camera_layout.addWidget(QLabel("Sensor height (mm):"), 1, 2)
         self.sensor_height_spin = QDoubleSpinBox()
         self.sensor_height_spin.setRange(1.0, 50.0)
         self.sensor_height_spin.setValue(7.3)
         self.sensor_height_spin.setDecimals(2)
         camera_layout.addWidget(self.sensor_height_spin, 1, 3)
-        detect_btn = QPushButton("Detect from photos")
-        detect_btn.clicked.connect(self.detect_camera)
-        camera_layout.addWidget(detect_btn, 2, 0, 1, 2)
+        detect_btn = QPushButton("Detect from images")
+        detect_btn.clicked.connect(self.on_detect_clicked)
+        camera_layout.addWidget(detect_btn, 2, 0, 1, 4, Qt.AlignLeft)
         layout.addWidget(camera_group)
         
         # Processing controls
-        controls_layout = QHBoxLayout()
-        
-        self.extract_btn = QPushButton("🚀 Extract Metadata")
-        self.extract_btn.setMinimumHeight(40)
+        self.extract_btn = make_primary(QPushButton("Extract metadata"))
         self.extract_btn.clicked.connect(self.start_extraction)
-        controls_layout.addWidget(self.extract_btn)
-        
-        self.stop_btn = QPushButton("⏹️ Stop")
-        self.stop_btn.setMinimumHeight(40)
+
+        self.stop_btn = QPushButton("Stop")
         self.stop_btn.clicked.connect(self.stop_extraction)
         self.stop_btn.setEnabled(False)
-        controls_layout.addWidget(self.stop_btn)
-        
-        self.view_results_btn = QPushButton("📊 View Results")
-        self.view_results_btn.setMinimumHeight(40)
+
+        self.view_results_btn = QPushButton("View results")
         self.view_results_btn.clicked.connect(self.view_results)
         self.view_results_btn.setEnabled(False)
-        controls_layout.addWidget(self.view_results_btn)
-        
-        controls_layout.addStretch()
-        layout.addLayout(controls_layout)
+
+        layout.addLayout(button_row(self.extract_btn, self.stop_btn, self.view_results_btn))
         
         # Progress bar
         self.progress_bar = QProgressBar()
@@ -193,7 +190,7 @@ class MetadataExtractionTab(QWidget):
         layout.addWidget(self.progress_bar)
         
         # Results preview
-        results_group = QGroupBox("Results Preview")
+        results_group = QGroupBox("Results preview")
         results_layout = QVBoxLayout(results_group)
         
         self.results_table = QTableWidget()
@@ -207,7 +204,7 @@ class MetadataExtractionTab(QWidget):
     
     def apply_detected_camera(self, detected):
         if not detected:
-            self.camera_label.setText("Camera: not found in these photos. Enter the sensor size.")
+            self.camera_label.setText("Camera: not found in these images. Enter the sensor size.")
             return
         if detected.get("sensor_width_mm"):
             self.sensor_width_spin.setValue(float(detected["sensor_width_mm"]))
@@ -217,6 +214,16 @@ class MetadataExtractionTab(QWidget):
         extra = f", {focal:.2f} mm" if focal else ""
         self.camera_label.setText(f"Camera: {detected['name']}{extra}")
         self.log_message.emit(self.camera_label.text())
+
+    def on_detect_clicked(self):
+        """Detect the camera when asked, and say why it cannot run."""
+        folder = self.image_dir_edit.text().strip()
+        if not folder:
+            QMessageBox.warning(self, "Input error", "Please select an image directory")
+        elif not Path(folder).is_dir():
+            QMessageBox.warning(self, "Input error", "Image directory does not exist")
+        else:
+            self.detect_camera()
 
     def detect_camera(self):
         folder = self.image_dir_edit.text().strip()
@@ -229,36 +236,29 @@ class MetadataExtractionTab(QWidget):
             self.camera_label.setText(f"Camera: detection failed ({error})")
     
     def browse_image_directory(self):
-        """Browse for image directory"""
-        # First try to use project image directory
-        if self.main_window and hasattr(self.main_window, 'project_tab'):
-            project_image_dir = self.main_window.project_tab.get_image_directory()
-            if project_image_dir and Path(project_image_dir).exists():
-                self.image_dir_edit.setText(project_image_dir)
-                from photo_files import find_photos
-                photos = find_photos(project_image_dir)
-                self.log_message.emit(f"Using project image directory with {len(photos)} photos")
-                self.detect_camera()
-                return
-        
-        # Fallback to browse dialog
+        """Browse for image directory, starting from the current or project folder"""
+        start = self.image_dir_edit.text().strip()
+        if not start and self.main_window and hasattr(self.main_window, 'project_tab'):
+            start = self.main_window.project_tab.get_image_directory() or ""
+        if start and not Path(start).is_dir():
+            start = ""
+
         directory = QFileDialog.getExistingDirectory(
-            self, "Select Image Directory"
+            self, "Select image directory", start
         )
         if directory:
             self.image_dir_edit.setText(directory)
             
-            # Count DNG files
             from photo_files import find_photos
             photos = find_photos(directory)
-            self.log_message.emit(f"Selected directory with {len(photos)} photos")
+            self.log_message.emit(f"Selected directory with {len(photos)} images")
             self.detect_camera()
     
     def browse_output_csv(self):
         """Browse for output CSV file"""
         file_path, _ = QFileDialog.getSaveFileName(
-            self, "Save Metadata CSV", self.output_csv_edit.text(),
-            "CSV Files (*.csv)"
+            self, "Save metadata CSV", self.output_csv_edit.text(),
+            "CSV files (*.csv)"
         )
         if file_path:
             self.output_csv_edit.setText(file_path)
@@ -284,15 +284,15 @@ class MetadataExtractionTab(QWidget):
         output_csv = self.output_csv_edit.text().strip()
         
         if not image_dir:
-            QMessageBox.warning(self, "Input Error", "Please select an image directory")
+            QMessageBox.warning(self, "Input error", "Please select an image directory")
             return
         
         if not Path(image_dir).exists():
-            QMessageBox.warning(self, "Input Error", "Image directory does not exist")
+            QMessageBox.warning(self, "Input error", "Image directory does not exist")
             return
         
         if not output_csv:
-            QMessageBox.warning(self, "Input Error", "Please specify output CSV file")
+            QMessageBox.warning(self, "Input error", "Please specify output CSV file")
             return
         
         # Create output directory if needed
@@ -339,7 +339,7 @@ class MetadataExtractionTab(QWidget):
     
     def on_extraction_completed(self, csv_path):
         """Handle successful extraction completion"""
-        self.log_message.emit("✅ Metadata extraction completed successfully")
+        self.log_message.emit("Metadata extraction completed successfully")
         
         # Load and preview results
         self.load_results(csv_path)
@@ -359,8 +359,8 @@ class MetadataExtractionTab(QWidget):
     
     def on_extraction_failed(self, error_message):
         """Handle extraction failure"""
-        self.log_message.emit(f"❌ Metadata extraction failed: {error_message}")
-        QMessageBox.critical(self, "Extraction Failed", error_message)
+        self.log_message.emit(f"Metadata extraction failed: {error_message}")
+        QMessageBox.critical(self, "Extraction failed", error_message)
         
         # Update UI
         self.extract_btn.setEnabled(True)
@@ -369,7 +369,7 @@ class MetadataExtractionTab(QWidget):
     
     def on_extraction_stopped(self):
         """Handle extraction stop"""
-        self.log_message.emit("⏹️ Metadata extraction stopped")
+        self.log_message.emit("Metadata extraction stopped")
         
         # Update UI
         self.extract_btn.setEnabled(True)
@@ -409,7 +409,7 @@ class MetadataExtractionTab(QWidget):
             dialog = MetadataViewerDialog(self.metadata_df, self)
             dialog.exec()
         else:
-            QMessageBox.information(self, "No Results", "No metadata results to display")
+            QMessageBox.information(self, "No results", "No metadata results to display")
     
     def get_metadata_csv_path(self):
         """Get the path to the generated metadata CSV"""

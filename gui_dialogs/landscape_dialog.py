@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QGridLayout, QGr
                                QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
                                QTextBrowser, QVBoxLayout)
 
+from gui_support import match_fields, BUTTON_SPACING, make_primary
 import landscape
 
 FILTERS = {
@@ -23,7 +24,7 @@ HELP_TEXT = f"""
 <p>The fly-through can show the land around your drone survey. It uses two layers:</p>
 <ul>
 <li><b>Elevation</b> gives the land its shape.</li>
-<li><b>Imagery</b> is the aerial photo draped over that shape.</li>
+<li><b>Imagery</b> is the aerial image draped over that shape.</li>
 </ul>
 <p>Both are downloaded automatically for each survey. Import your own files to replace
 either layer, for example to use a particular lidar survey or to cover a place outside
@@ -36,7 +37,7 @@ the United States. Your drone survey stays on top, and its maps are not changed.
 <li>Under <b>Elevation Products (3DEP)</b>, tick <b>1 meter DEM</b>. If nothing turns up,
 try <b>1/3 arc-second DEM</b>, which is coarser but covers the whole country.</li>
 <li>Click <b>Search Products</b>, then download the GeoTIFF files that cover your area.</li>
-<li>Here, click <b>Files...</b> beside Elevation and choose those files.</li>
+<li>Here, click <b>Files</b> beside Elevation and choose those files.</li>
 </ol>
 <p>More about the program: <a href="{landscape.THREEDEP_HOME}">USGS 3D Elevation Program</a>.</p>
 
@@ -51,7 +52,7 @@ for NAIP) or your state or national mapping agency. Choose GeoTIFF or JPEG 2000.
 automatic download when one is available.</li>
 <li>You can choose several tiles at once, or a whole folder. They are joined for you.</li>
 <li>Files in any map projection work. Unzip downloads first.</li>
-<li>3DEP heights are in metres. Some state and county data uses feet.</li>
+<li>3DEP heights are in meters. Some state and county data uses feet.</li>
 <li>Lidar point clouds (.las, .laz) and MrSID images (.sid) must be converted first.</li>
 <li><b>Use automatic</b> removes an imported layer and returns to the download.</li>
 </ul>
@@ -133,25 +134,27 @@ class LandscapeDialog(QDialog):
             reset = QPushButton("Use automatic")
             reset.setToolTip(f"Remove the imported {kind} and go back to the automatic download.")
             reset.clicked.connect(lambda _=False, k=kind: self.reset(k))
-            grid.addWidget(current, 0, 0, 1, 2)
-            grid.addWidget(reset, 0, 2)
+            grid.setHorizontalSpacing(BUTTON_SPACING)
+            grid.addWidget(current, 0, 0)
+            grid.addWidget(reset, 0, 1, 1, 2)
             edit = QLineEdit()
             edit.setReadOnly(True)
             edit.setPlaceholderText("GeoTIFF elevation model or tiles" if kind == "elevation"
                                     else "GeoTIFF or JPEG 2000 imagery or tiles")
-            files = QPushButton("Files...")
+            files = QPushButton("Files")
             files.clicked.connect(lambda _=False, k=kind: self.browse_files(k))
-            folder = QPushButton("Folder...")
+            folder = QPushButton("Folder")
             folder.setToolTip("Use every tile in a folder.")
             folder.clicked.connect(lambda _=False, k=kind: self.browse_folder(k))
             grid.addWidget(edit, 1, 0)
             grid.addWidget(files, 1, 1)
             grid.addWidget(folder, 1, 2)
+            match_fields(edit, files, folder, reset)
             grid.setColumnStretch(0, 1)
             if kind == "elevation":
                 units_row = QHBoxLayout()
                 self.units = QComboBox()
-                self.units.addItem("Metres (3DEP)", "m")
+                self.units.addItem("Meters (3DEP)", "m")
                 self.units.addItem("Feet", "ft")
                 self.units.addItem("US survey feet", "us-ft")
                 units_row.addWidget(QLabel("Heights are in"))
@@ -167,18 +170,19 @@ class LandscapeDialog(QDialog):
         layout.addWidget(self.status)
 
         buttons = QHBoxLayout()
+        buttons.setSpacing(BUTTON_SPACING)
         self.help_btn = QPushButton("Help")
         self.help_btn.setToolTip("How to get and import elevation and imagery.")
         self.help_btn.clicked.connect(self.show_help)
-        self.import_btn = QPushButton("Import")
+        self.import_btn = make_primary(QPushButton("Import"))
         self.import_btn.setDefault(True)
         self.import_btn.clicked.connect(self.start_import)
         self.close_btn = QPushButton("Close")
         self.close_btn.clicked.connect(self.reject)
         buttons.addWidget(self.help_btn)
         buttons.addStretch()
-        buttons.addWidget(self.import_btn)
         buttons.addWidget(self.close_btn)
+        buttons.addWidget(self.import_btn)
         layout.addLayout(buttons)
         self.refresh()
 

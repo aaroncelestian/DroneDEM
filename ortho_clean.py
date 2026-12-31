@@ -6,7 +6,7 @@ Usage: python ortho_clean.py [run folder] [--strength 1] [--gap 100] [--no-balan
        (default: ~/DroneDEM_runs/full)
 
   --strength S   how strongly to even out brightness and colour between photos (0 to 1)
-  --gap N        fill gaps up to about N metres across; 0 fills every enclosed gap
+  --gap N        fill gaps up to about N meters across; 0 fills every enclosed gap
 
 The original orthomosaic is kept. A run writes:
   results/orthomosaic_clean.tif   the cleaned orthomosaic
@@ -211,8 +211,8 @@ class Photos:
             return None
         image = image[..., ::-1].astype(np.float32)
         w, h = self.cameras[name]["size"]
-        metres_per_px = self.footprint / max(image.shape[:2])
-        sigma = 0.5 * self.cell / metres_per_px
+        meters_per_px = self.footprint / max(image.shape[:2])
+        sigma = 0.5 * self.cell / meters_per_px
         if sigma > 0.3:
             image = cv2.GaussianBlur(image, (0, 0), sigma)
         cx, cy = self.centers[i, :2]
@@ -241,7 +241,7 @@ class Photos:
 
     def balance(self, log=print, progress=lambda f: None, check=lambda: None, workers=8):
         """Fit the colour model and return the consensus image on the coarse grid."""
-        log(f"Comparing {len(self.names)} overlapping photos")
+        log(f"Comparing {len(self.names)} overlapping images")
         parts = []
         with ThreadPoolExecutor(max_workers=workers) as pool:
             for n, part in enumerate(pool.map(self._observe, range(len(self.names))), 1):
@@ -251,7 +251,7 @@ class Photos:
                 if n % 25 == 0:
                     progress(n / len(self.names))
         if not parts:
-            raise ValueError("None of the photos overlap the orthomosaic.")
+            raise ValueError("None of the images overlap the ortho.")
         cells, pid, value, uv, view = (np.concatenate(a) for a in zip(*parts))
         del parts
         total = self.shape[0] * self.shape[1]
@@ -378,7 +378,7 @@ def balance_from_mosaic(mosaic, known, cell, footprint, strength):
 # --------------------------------------------------------------------------
 
 def find_gaps(known, cell, size):
-    """Gaps to fill: enclosed holes up to `size` metres across and narrow notches at the edge."""
+    """Gaps to fill: enclosed holes up to `size` meters across and narrow notches at the edge."""
     bridge = 15.0 if size <= 0 else min(max(size / 4, 2.0), 15.0)
     gaps = gaps_to_fill(known, cell, bridge=bridge)
     if size <= 0 or not gaps.any():
@@ -460,7 +460,7 @@ def clean_orthomosaic(run, strength=1.0, gap=100.0, balance=True, fill=True, out
     results = run / "results"
     source = results / "orthomosaic.tif"
     if not source.exists():
-        raise FileNotFoundError(f"No orthomosaic was found in {results}. Build the survey first.")
+        raise FileNotFoundError(f"No ortho was found in {results}. Build the survey first.")
     if not (balance or fill):
         raise ValueError("Choose colour balancing, gap filling, or both.")
     progress = progress or (lambda *_: None)
@@ -468,7 +468,7 @@ def clean_orthomosaic(run, strength=1.0, gap=100.0, balance=True, fill=True, out
 
     def check():
         if should_stop():
-            raise Stopped("Orthomosaic clean-up stopped.")
+            raise Stopped("Ortho clean-up stopped.")
 
     target_dir = Path(out) if out else results
     preview_dir = Path(out) if out else run / "products"
@@ -476,7 +476,7 @@ def clean_orthomosaic(run, strength=1.0, gap=100.0, balance=True, fill=True, out
     preview_dir.mkdir(parents=True, exist_ok=True)
     target = target_dir / "orthomosaic_clean.tif"
 
-    progress(2, "Reading the orthomosaic")
+    progress(2, "Reading the ortho")
     with rasterio.open(source) as src:
         transform, crs, width, height = src.transform, src.crs, src.width, src.height
         resolution = transform.a
@@ -491,7 +491,7 @@ def clean_orthomosaic(run, strength=1.0, gap=100.0, balance=True, fill=True, out
     cell = resolution * factor
     known = cover > 250
     if known.sum() < 100:
-        raise ValueError("This orthomosaic has too little imagery to clean up.")
+        raise ValueError("This ortho has too little imagery to clean up.")
     mosaic = _log(rgb)
 
     photos = None
@@ -505,7 +505,7 @@ def clean_orthomosaic(run, strength=1.0, gap=100.0, balance=True, fill=True, out
         footprint = photos.footprint
         consensus, seen = photos.balance(
             log=log, check=check, workers=workers,
-            progress=lambda f: progress(5 + int(25 * f), "Comparing overlapping photos"))
+            progress=lambda f: progress(5 + int(25 * f), "Comparing overlapping images"))
         gain, drift = balance_from_photos(mosaic, known, consensus, seen, cell, footprint,
                                           strength if balance else 0.0)
         if not balance:
@@ -513,7 +513,7 @@ def clean_orthomosaic(run, strength=1.0, gap=100.0, balance=True, fill=True, out
             drift = _spread(_blur(consensus - mosaic, known & seen, max(1.0, 0.1 * footprint / cell)),
                             known & seen)
     elif balance:
-        log("The original photos are missing, so brightness is evened out from the mosaic alone.")
+        log("The original images are missing, so brightness is evened out from the mosaic alone.")
         gain = balance_from_mosaic(mosaic, known, cell, footprint, strength)
     check()
 
@@ -525,7 +525,7 @@ def clean_orthomosaic(run, strength=1.0, gap=100.0, balance=True, fill=True, out
         area = gaps.sum() * cell * cell
         from_photos = (gaps & seen).sum() * cell * cell
         log(f"Filling {area / 1e4:.2f} ha of gaps"
-            + (f", {from_photos / 1e4:.2f} ha of it from the photos" if photos else ""))
+            + (f", {from_photos / 1e4:.2f} ha of it from the images" if photos else ""))
     present = cover > 127
     region = np.zeros(shape, bool)
     region_f = np.zeros(shape, np.float32)
@@ -679,7 +679,7 @@ def clean_orthomosaic(run, strength=1.0, gap=100.0, balance=True, fill=True, out
                     for n, _ in enumerate(pool.map(process, windows), 1):
                         if n % 10 == 0:
                             progress(35 + int(60 * n / len(windows)),
-                                     f"Cleaning the orthomosaic {n}/{len(windows)} tiles")
+                                     f"Cleaning the ortho {n}/{len(windows)} tiles")
             check()
             progress(96, "Building previews")
             with rasterio.open(temp, "r+") as dst:
@@ -692,7 +692,7 @@ def clean_orthomosaic(run, strength=1.0, gap=100.0, balance=True, fill=True, out
         if photos is not None:
             photos.photo.cache_clear()
     preview = _preview(target, preview_dir / "orthomosaic_clean.png", run.name)
-    progress(100, "Cleaned orthomosaic ready")
+    progress(100, "Cleaned ortho ready")
     log(f"{target.stat().st_size / 1e6:.0f} MB  {target}")
     return preview
 
@@ -711,7 +711,7 @@ def _preview(source, path, name):
         bounds = src.bounds
     fig, ax = plt.subplots(figsize=(9, 8))
     ax.imshow(np.dstack([rgb, mask]), extent=(bounds.left, bounds.right, bounds.bottom, bounds.top))
-    ax.set(title=f"Cleaned orthomosaic: {name}", xlabel="Easting (m)", ylabel="Northing (m)")
+    ax.set(title=f"Cleaned ortho: {name}", xlabel="Easting (m)", ylabel="Northing (m)")
     ax.ticklabel_format(useOffset=False, style="plain")
     ax.grid(False)
     fig.savefig(path, dpi=250)
@@ -720,12 +720,12 @@ def _preview(source, path, name):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Even out and fill gaps in an orthomosaic.")
+    parser = argparse.ArgumentParser(description="Even out and fill gaps in an ortho.")
     parser.add_argument("run", nargs="?", default=str(Path.home() / "DroneDEM_runs/full"),
                         help="reconstruction run folder")
     parser.add_argument("--strength", type=float, default=1.0, help="colour balancing from 0 to 1")
     parser.add_argument("--gap", type=float, default=100.0,
-                        help="largest gap to fill in metres; 0 fills every enclosed gap")
+                        help="largest gap to fill in meters; 0 fills every enclosed gap")
     parser.add_argument("--no-balance", action="store_true", help="leave the colours as they are")
     parser.add_argument("--no-fill", action="store_true", help="leave the gaps empty")
     parser.add_argument("--out", type=Path, help="folder for the results")

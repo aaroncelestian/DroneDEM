@@ -81,13 +81,13 @@ def catalog(project: Path) -> list[dict]:
               picture=products / "dtm_filled_picture.png",
               gis=[dtm],
               render={"kind": "dem", "source": dtm} if dtm.exists() else None))
-    add(_item("orthomosaic", "Orthomosaic",
+    add(_item("orthomosaic", "Ortho",
               preview=products / "orthomosaic.png",
               gis=[ortho],
               render={"kind": "ortho", "source": ortho} if ortho.exists() else None))
     cleaned = results / "orthomosaic_clean.tif"
     if cleaned.exists():
-        add(_item("orthomosaic_clean", "Cleaned orthomosaic",
+        add(_item("orthomosaic_clean", "Cleaned ortho",
                   preview=products / "orthomosaic_clean.png",
                   gis=[cleaned],
                   render={"kind": "ortho", "source": cleaned}))
@@ -103,7 +103,7 @@ def catalog(project: Path) -> list[dict]:
               if (products / "dtm_minus_terrain.png").exists()
               else products / "dtm_minus_usgs.png",
               gis=[results / "dtm.tif", results / "usgs_terrain.tif"]))
-    add(_item("photo_placement", "Photo placement",
+    add(_item("photo_placement", "Image placement",
               preview=products / "photo_placement.png"))
     add(_item("relief", "Relief overview",
               preview=products / "fullres" / "channel_relief_overview.png",
@@ -138,7 +138,7 @@ def catalog(project: Path) -> list[dict]:
     for path in sorted(products.glob("detail_*_orthomosaic.png")):
         name = path.name[len("detail_"):-len("_orthomosaic.png")]
         source = results / "detail" / name / "orthomosaic.tif"
-        add(_item(f"detail_{name}_ortho", f"{name} high-resolution orthomosaic",
+        add(_item(f"detail_{name}_ortho", f"{name} high-resolution ortho",
                   preview=path, gis=[source],
                   render={"kind": "ortho", "source": source} if source.exists() else None))
     return items

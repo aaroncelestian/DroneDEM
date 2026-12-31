@@ -55,7 +55,7 @@ class ImageOverlapCalculator:
         if 'relative_altitude' in self.df.columns and self.df['relative_altitude'].notna().any():
             self.df['altitude_agl'] = self.df['relative_altitude']
         elif 'altitude_agl' not in self.df.columns and 'altitude' in self.df.columns:
-            print("Warning: no relative altitude; heights are measured from the lowest photo")
+            print("Warning: no relative altitude; heights are measured from the lowest image")
             self.df['altitude_agl'] = self.df['altitude'] - self.df['altitude'].min()
         if 'altitude_agl' in self.df.columns:
             avg_altitude = self.df['altitude_agl'].mean()
@@ -347,14 +347,14 @@ class ImageOverlapCalculator:
             elif results['average_overlap_pct'] >= 60:
                 f.write("✓ Good: Adequate overlap for photogrammetry\n")
             elif results['average_overlap_pct'] >= 40:
-                f.write("⚠ Fair: Marginal overlap, may affect reconstruction quality\n")
+                f.write("Fair: Marginal overlap, may affect reconstruction quality\n")
             else:
-                f.write("⚠ Poor: Low overlap may cause reconstruction failures\n")
+                f.write("Poor: Low overlap may cause reconstruction failures\n")
             
             if results['std_overlap_pct'] < 10:
                 f.write("✓ Consistent: Low variation in overlap percentages\n")
             else:
-                f.write("⚠ Variable: High variation in overlap percentages\n")
+                f.write("Variable: High variation in overlap percentages\n")
             
             f.write(f"\nReport generated: {pd.Timestamp.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
         

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "dronedem"
 version = "1.2.0"
-description = "Turn drone photos into a DEM, bare-ground model and orthomosaic"
+description = "Turn drone images into a DEM, bare-ground model and ortho"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }

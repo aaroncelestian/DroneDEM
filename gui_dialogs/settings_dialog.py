@@ -3,12 +3,13 @@
 
 from pathlib import Path
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QSettings, Qt
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
                                QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
                                QLineEdit, QPushButton, QSpinBox, QVBoxLayout, QWidget)
 
 import reconstruction_runner as runner
+from gui_support import match_fields, make_primary
 
 
 class SettingsDialog(QDialog):
@@ -17,7 +18,7 @@ class SettingsDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.settings = QSettings("DroneDEM", "MainApp")
-        self.setWindowTitle("DroneDEM Settings")
+        self.setWindowTitle("DroneDEM settings")
         self.setMinimumSize(520, 360)
         self.setModal(True)
         layout = QVBoxLayout(self)
@@ -46,17 +47,20 @@ class SettingsDialog(QDialog):
         self.ortho_spin.setSuffix(" cm")
         form.addRow("Point cloud:", self.quality_combo)
         form.addRow("DEM resolution:", self.dem_spin)
-        form.addRow("Orthomosaic resolution:", self.ortho_spin)
+        form.addRow("Ortho resolution:", self.ortho_spin)
         layout.addWidget(defaults)
 
         paths = QGroupBox("Folders")
         form = QFormLayout(paths)
+        form.setFieldGrowthPolicy(QFormLayout.AllNonFixedFieldsGrow)
+        form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.project_dir_edit = self._path_row(form, "Default project folder:")
         self.runs_dir_edit = self._path_row(form, "Reconstruction runs folder:")
         self.openmvs_edit = self._path_row(form, "OpenMVS folder:", directory=True)
         layout.addWidget(paths)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        make_primary(buttons.button(QDialogButtonBox.Ok))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
@@ -67,10 +71,11 @@ class SettingsDialog(QDialog):
         layout = QHBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         edit = QLineEdit()
-        browse = QPushButton("Browse...")
+        browse = QPushButton("Browse")
         browse.clicked.connect(lambda: self._browse(edit, directory))
         layout.addWidget(edit, 1)
         layout.addWidget(browse)
+        match_fields(edit, browse)
         form.addRow(label, row)
         return edit
 

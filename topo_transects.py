@@ -23,12 +23,12 @@ from scipy.ndimage import map_coordinates
 INLAND = np.array([1.0, 1.0]) / np.sqrt(2)   # rough uphill direction (northeast)
 ALONG = np.array([1.0, -1.0]) / np.sqrt(2)   # rough downstream direction (southeast)
 POSITIONS = (0.16, 0.40, 0.70, 0.85)         # places along the mapped shoreline, 0 to 1
-SPACING = 0.5                                # metres between profile samples
+SPACING = 0.5                                # meters between profile samples
 COLORS = ("#d62728", "#7b2cbf", "#111111", "#e8590c")
 
 
 class Grid:
-    """A raster averaged to about `cell` metres that can be sampled at map coordinates."""
+    """A raster averaged to about `cell` meters that can be sampled at map coordinates."""
 
     def __init__(self, path, cell, method=Resampling.average):
         with rasterio.open(path) as src:
@@ -86,12 +86,12 @@ def transect(shore, fraction, surface, window=300.0):
 
 
 def sample_line(start, end, spacing=SPACING):
-    """Points every `spacing` metres from start to end, in map coordinates."""
+    """Points every `spacing` meters from start to end, in map coordinates."""
     start = np.asarray(start, dtype="float64")
     end = np.asarray(end, dtype="float64")
     length = float(np.linalg.norm(end - start))
     if length < spacing:
-        raise ValueError("A profile needs two points at least half a metre apart.")
+        raise ValueError("A profile needs two points at least half a meter apart.")
     count = int(length / spacing) + 1
     distance = np.linspace(0, length, count)
     path = start + (end - start) * (distance / length)[:, None]

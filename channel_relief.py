@@ -2,7 +2,7 @@
 """
 Full-resolution colour images of the DEM, made for spotting subtle old river channels.
 
-Usage: python channel_relief.py [run folder] [scale in metres] [--bare]
+Usage: python channel_relief.py [run folder] [scale in meters] [--bare]
        (defaults: ~/DroneDEM_runs/full and 60)
 
 --bare uses the 50 cm bare-ground DEM (plants and objects filtered out) instead of the 10 cm
@@ -11,7 +11,7 @@ surface, and writes to products/bare_ground.
 Writes to <run folder>/products/fullres:
   channel_relief.tif/.jpg   height above or below the surrounding ground, slope removed
   elevation_color.tif/.jpg  plain elevation
-  channel_relief_m.tif      the slope-removed heights in metres, for GIS
+  channel_relief_m.tif      the slope-removed heights in meters, for GIS
   channel_relief_overview.png   both datasets side by side with a colour scale
 """
 

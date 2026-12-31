@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDoubleS
 
 sys.path.append(str(Path(__file__).parent.parent))
 import reconstruction_runner as runner
-from gui_support import KeepAwake, run_slug
+from gui_support import BUTTON_SPACING, KeepAwake, equal_widths, make_primary, run_slug
 
 
 TAB_STYLE = """
@@ -60,19 +60,8 @@ QAbstractSpinBox::up-button { subcontrol-position: top right; margin-top: 2px; }
 QAbstractSpinBox::down-button { subcontrol-position: bottom right; margin-bottom: 2px; }
 QAbstractSpinBox::up-arrow, QAbstractSpinBox::down-arrow { image: none; width: 0; height: 0; }
 
-QPushButton {
-    background: #f4f5f6; color: #2b333b; border: 1px solid #c9ced3; border-radius: 5px;
-    padding: 0 14px; min-height: 28px;
-}
-QPushButton:hover { background: #e9ecef; }
-QPushButton:pressed { background: #dde1e5; }
-QPushButton:disabled { color: #a0a6ac; border-color: #e0e3e6; }
-QFrame#runPanel QPushButton { background: white; }
-QFrame#runPanel QPushButton:hover { background: #e9ecef; }
-QFrame#runPanel QPushButton#primaryButton {
-    background: #2f6fb3; color: white; border: none; font-weight: 600; min-height: 38px;
-}
-QFrame#runPanel QPushButton#primaryButton:hover { background: #285f9a; }
+QFrame#runPanel QPushButton[primary="false"] { background: white; }
+QFrame#runPanel QPushButton[primary="false"]:hover { background: #e9ecef; }
 QToolButton#flatToggle { border: none; background: transparent; color: #2b333b;
                          padding: 3px 0; font-size: 13px; }
 QToolButton#flatToggle:hover { color: #2f6fb3; }
@@ -87,7 +76,7 @@ QFrame#runPanel QProgressBar::chunk { background: #2f6fb3; border-radius: 4px; }
 """
 
 STEP_COLORS = {"✓": "#2e7d4f", "►": "#2f6fb3", "○": "#6b747d"}
-LABEL_WIDTH = 150
+LABEL_WIDTH = 132
 
 
 def _label(text="", name="muted", wrap=False):
@@ -255,14 +244,14 @@ class ReconstructionWorker(QThread):
             runner.engine_status()  # fail before spending time on the photos
             survey = runner.load_metadata(self.metadata_csv)
             photos = runner.select_photos(survey, self.selection)
-            self.log_message.emit(f"Selected {len(photos)} photos from {self.metadata_csv}")
+            self.log_message.emit(f"Selected {len(photos)} images from {self.metadata_csv}")
             runner.prepare_project(
                 photos, self.project, survey, log=self.log_message.emit,
                 should_stop=lambda: self.should_stop,
                 progress=lambda done, total: self.progress_updated.emit(
-                    int(10 * done / total), f"Preparing photos {done}/{total}"),
+                    int(10 * done / total), f"Preparing images {done}/{total}"),
                 camera=self.camera)
-            self.publish_products("Preparing photos")
+            self.publish_products("Preparing images")
             runner.run_reconstruction(
                 self.project, self.options, log=self.log_message.emit,
                 progress=lambda value, stage: self.progress_updated.emit(
@@ -291,10 +280,10 @@ class ReconstructionTab(QWidget):
     log_message = Signal(str)
     progress_updated = Signal(int, str)
 
-    AREAS = [("All usable photos", "all"),
+    AREAS = [("All usable images", "all"),
              ("Test block near the survey centre", "test")]
-    STEPS = ("Preparing photos", "Camera positions", "Point cloud", "Elevation models",
-             "Gap filling", "Orthomosaic", "Checking results", "Maps")
+    STEPS = ("Preparing images", "Camera positions", "Point cloud", "Elevation models",
+             "Gap filling", "Ortho", "Checking results", "Maps")
     STEP_HEIGHT = 24
 
     def __init__(self, parent=None):
@@ -329,7 +318,7 @@ class ReconstructionTab(QWidget):
         header.setFont(QFont("Arial", 16, QFont.Bold))
         heading.addWidget(header)
         heading.addWidget(_label(
-            "Turn the survey photos into a surface model, a bare-ground model and an orthomosaic.",
+            "Turn the survey images into a surface model, a bare-ground model and an ortho.",
             wrap=True))
         layout.addLayout(heading)
 
@@ -385,8 +374,9 @@ class ReconstructionTab(QWidget):
     def _build_run_fields(self, left):
         left.addWidget(_label("Run", "sectionTitle"))
         grid = _form()
+        self.browse_btns = []
         self.metadata_edit = QLineEdit()
-        self.metadata_edit.setPlaceholderText("CSV from the Photos tab")
+        self.metadata_edit.setPlaceholderText("CSV from the Images tab")
         self.metadata_edit.textChanged.connect(self.metadata_edit.setToolTip)
         self.runs_edit = QLineEdit(str(runner.RUNS_DIR))
         self.runs_edit.setToolTip("Keep this outside Dropbox; runs can take many GB")
@@ -397,8 +387,9 @@ class ReconstructionTab(QWidget):
                                    ("Runs folder", self.runs_edit, self.browse_runs)]:
             button = None
             if browse:
-                button = QPushButton("Browse...")
+                button = QPushButton("Browse")
                 button.clicked.connect(browse)
+                self.browse_btns.append(button)
             _row(grid, text, edit, button)
         self.runs_edit.textChanged.connect(self.refresh_existing)
         self.name_edit.textChanged.connect(self.refresh_existing)
@@ -418,25 +409,25 @@ class ReconstructionTab(QWidget):
         self.quality_combo.setCurrentIndex(
             self.quality_combo.findData(runner.DEFAULT_OPTIONS["quality"]))
         self.quality_combo.setToolTip(
-            "Low, medium and high scale the photos down before matching. "
-            "Ultra uses the full photographs.")
+            "Low, medium and high scale the images down before matching. "
+            "Ultra uses the full images.")
         self.dem_spin = self._spin(2, 200, runner.DEFAULT_OPTIONS["dem_cm"], " cm")
         self.dem_spin.setToolTip("Ground size of one elevation cell.")
         self.ortho_spin = self._spin(2, 200, runner.DEFAULT_OPTIONS["ortho_cm"], " cm")
-        self.ortho_spin.setToolTip("Ground size of one orthomosaic pixel.")
+        self.ortho_spin.setToolTip("Ground size of one ortho pixel.")
         self.min_height_spin = self._spin(0, 400, 5, " m")
         self.min_height_spin.setToolTip(
-            "Skip photos taken at or below this height above the take-off point.")
+            "Skip images taken at or below this height above the take-off point.")
         self.test_size_spin = self._spin(20, 2000, 155, " m")
         self.test_size_spin.setToolTip("Distance from the survey centre to each edge of the test block.")
         self.test_size_spin.setEnabled(False)
-        self.nadir_check = QCheckBox("Use only downward-looking photos")
+        self.nadir_check = QCheckBox("Use only downward-looking images")
         self.nadir_check.setChecked(True)
         self.nadir_check.setAttribute(Qt.WA_LayoutUsesWidgetRect)
         self.nadir_check.setToolTip(
-            "Skip angled photos. This applies only when the gimbal pitch is known.")
+            "Skip angled images. This applies only when the gimbal pitch is known.")
 
-        _row(grid, "Photos", self.area_combo)
+        _row(grid, "Images", self.area_combo)
         self.test_size_note = _label()
         self.test_size_row = QWidget()
         size_row = QHBoxLayout(self.test_size_row)
@@ -449,11 +440,11 @@ class ReconstructionTab(QWidget):
         self.test_size_label.setBuddy(self.test_size_spin)
         self.quality_label = _row(grid, "Point cloud quality", self.quality_combo)
         _row(grid, "DEM resolution", self.dem_spin, short=True)
-        _row(grid, "Orthomosaic resolution", self.ortho_spin, short=True)
+        _row(grid, "Ortho resolution", self.ortho_spin, short=True)
         left.addLayout(grid)
 
         head, self.filter_toggle, self.filter_summary, panel = _disclosure(
-            "Photo filters", "Choose which photos are left out of the build.")
+            "Image filters", "Choose which images are left out of the build.")
         left.addLayout(head)
         grid = _form(panel)
         _row(grid, "Minimum height", self.min_height_spin, short=True)
@@ -477,15 +468,16 @@ class ReconstructionTab(QWidget):
         self.camera_combo.currentTextChanged.connect(self.apply_camera_preset)
         self.camera_combo.activated.connect(self.open_custom_lens)
         self.camera_combo.setToolTip(
-            "Saved lens. Mini 4 Pro uses the calibrated lens. Estimate from photos lets COLMAP solve it.")
+            "Saved lens. Mini 4 Pro uses the calibrated lens. Estimate from images lets COLMAP solve it.")
         grid = _form()
+        equal_widths(*self.browse_btns, camera_help)
         _row(grid, "Preset", self.camera_combo, camera_help)
         left.addLayout(grid)
 
         self.sensor_spin = self._dspin(1.0, 70.0, 9.7, 2, " mm")
-        self.sensor_spin.setToolTip("Physical sensor width in millimetres.")
+        self.sensor_spin.setToolTip("Physical sensor width in millimeters.")
         self.focal_spin = self._dspin(0.1, 400.0, 6.72, 2, " mm")
-        self.focal_spin.setToolTip("Lens focal length in millimetres.")
+        self.focal_spin.setToolTip("Lens focal length in millimeters.")
         self.detected_camera = None
         self.k1_spin = self._dspin(-2.0, 2.0, 0.0, 4)
         self.k1_spin.setToolTip("Main radial distortion. Positive values are usually barrel distortion.")
@@ -500,7 +492,7 @@ class ReconstructionTab(QWidget):
         self.hold_camera.setAttribute(Qt.WA_LayoutUsesWidgetRect)
         self.hold_camera.setToolTip(
             "On flat ground, letting the solver change focal length or distortion can dome the surface.")
-        save_camera = QPushButton("Save camera...")
+        save_camera = QPushButton("Save camera")
         save_camera.setToolTip("Store these camera numbers under a new name.")
         save_camera.clicked.connect(self.save_camera)
 
@@ -540,8 +532,7 @@ class ReconstructionTab(QWidget):
         side.setContentsMargins(18, 18, 18, 18)
         side.setSpacing(10)
 
-        self.start_btn = QPushButton("Build DEM and Orthomosaic")
-        self.start_btn.setObjectName("primaryButton")
+        self.start_btn = make_primary(QPushButton("Build DEM and ortho"))
         self.start_btn.clicked.connect(self.start_processing)
         side.addWidget(self.start_btn)
         self.resume_note = _label("Finished steps are reused if you stop and start again.",
@@ -594,11 +585,14 @@ class ReconstructionTab(QWidget):
         side.addWidget(self.check_view, 1)
 
         controls = QHBoxLayout()
-        controls.setSpacing(8)
-        self.view_btn = QPushButton("Open Run Folder")
+        controls.setSpacing(BUTTON_SPACING)
+        self.view_btn = QPushButton("Open run folder")
         self.view_btn.clicked.connect(self.view_results)
-        self.maps_btn = QPushButton("Open Maps")
+        self.maps_btn = QPushButton("Open maps")
         self.maps_btn.clicked.connect(self.open_maps)
+        for button in (self.stop_btn, self.view_btn, self.maps_btn):
+            button.setProperty("primary", False)
+        equal_widths(self.view_btn, self.maps_btn)
         controls.addWidget(self.view_btn, 1)
         controls.addWidget(self.maps_btn, 1)
         side.addLayout(controls)
@@ -633,8 +627,8 @@ class ReconstructionTab(QWidget):
         parts = [f"Above {height} m" if height else "All heights",
                  "downward-looking only" if self.nadir_check.isChecked() else "all angles"]
         self.filter_summary.setText(" · ".join(parts))
-        if self.camera_combo.currentText() == "Estimate from photos":
-            self.lens_summary.setText("Solved from the photos")
+        if self.camera_combo.currentText() == "Estimate from images":
+            self.lens_summary.setText("Solved from the images")
         else:
             hold = "fixed" if self.hold_camera.isChecked() else "adjustable"
             self.lens_summary.setText(f"{self.focal_spin.value():.2f} mm lens · {hold}")
@@ -681,11 +675,11 @@ class ReconstructionTab(QWidget):
     def apply_camera_preset(self, name):
         cameras = runner.load_user_cameras()
         camera = cameras.get(name, {"mode": "custom"})
-        custom = name != "Estimate from photos"
+        custom = name != "Estimate from images"
         for widget in (self.sensor_spin, self.focal_spin, self.k1_spin, self.k2_spin,
                        self.p1_spin, self.p2_spin, self.hold_camera):
             widget.setEnabled(custom)
-        if name == "Estimate from photos":
+        if name == "Estimate from images":
             self.update_summaries()
             return
         if camera.get("sensor_width_mm"):
@@ -701,7 +695,7 @@ class ReconstructionTab(QWidget):
 
     def current_camera(self):
         name = self.camera_combo.currentText()
-        if name == "Estimate from photos":
+        if name == "Estimate from images":
             self.update_summaries()
             return {"name": name, "mode": "estimate"}
         preset = runner.load_user_cameras().get(name, {})
@@ -737,13 +731,13 @@ class ReconstructionTab(QWidget):
         self.log_message.emit(f"Saved camera {name.strip()}")
 
     def browse_metadata(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Select Metadata CSV", "",
-                                              "CSV Files (*.csv)")
+        path, _ = QFileDialog.getOpenFileName(self, "Select metadata CSV", "",
+                                              "CSV files (*.csv)")
         if path:
             self.metadata_edit.setText(path)
 
     def browse_runs(self):
-        path = QFileDialog.getExistingDirectory(self, "Select Runs Folder")
+        path = QFileDialog.getExistingDirectory(self, "Select runs folder")
         if path:
             self.runs_edit.setText(path)
 
@@ -793,7 +787,7 @@ class ReconstructionTab(QWidget):
                 self.focal_spin.setValue(float(detected["focal_length_mm"]))
             self.hold_camera.setChecked(True)
             self.open_custom_lens()
-        self.log_message.emit(f"Camera from photos: {detected['name']}")
+        self.log_message.emit(f"Camera from images: {detected['name']}")
 
     def load_project_settings(self):
         if not (self.main_window and hasattr(self.main_window, "project_tab")):
@@ -867,7 +861,7 @@ class ReconstructionTab(QWidget):
     def start_processing(self):
         metadata = Path(self.metadata_edit.text().strip())
         if not metadata.is_file():
-            QMessageBox.warning(self, "Input Error", "Select a valid metadata CSV file")
+            QMessageBox.warning(self, "Input error", "Select a valid metadata CSV file")
             return
         try:
             survey = runner.load_metadata(metadata)
@@ -876,7 +870,7 @@ class ReconstructionTab(QWidget):
             selection.min_height = float(self.min_height_spin.value())
             selection.nadir_only = self.nadir_check.isChecked()
         except runner.ReconstructionError as error:
-            QMessageBox.warning(self, "Input Error", str(error))
+            QMessageBox.warning(self, "Input error", str(error))
             return
         options = {"quality": self.quality_combo.currentData(),
                    "dem_cm": self.dem_spin.value(), "ortho_cm": self.ortho_spin.value()}
@@ -946,10 +940,12 @@ class ReconstructionTab(QWidget):
         if steps_path.exists():
             try:
                 done.update(json.loads(steps_path.read_text()).keys())
+                if "Orthomosaic" in done:  # the name saved in steps.json
+                    done.add("Ortho")
             except (OSError, json.JSONDecodeError):
                 pass
         if (folder / "cameras_in.json").exists():
-            done.add("Preparing photos")
+            done.add("Preparing images")
         if (folder / "check.json").exists() and not (self.worker and self.worker.isRunning()):
             done.add("Checking results")
         if runner.product_maps(folder):
@@ -957,7 +953,7 @@ class ReconstructionTab(QWidget):
         current = None
         text = message or ""
         if text.startswith("Preparing"):
-            current = "Preparing photos"
+            current = "Preparing images"
         elif text.startswith("COLMAP") or text.startswith("Placing"):
             current = "Camera positions"
         elif text.startswith("OpenMVS"):
@@ -966,8 +962,8 @@ class ReconstructionTab(QWidget):
             current = "Elevation models"
         elif "Filling" in text:
             current = "Gap filling"
-        elif text.startswith("Orthomosaic"):
-            current = "Orthomosaic"
+        elif text.startswith("Ortho"):
+            current = "Ortho"
         elif text.startswith("Checking"):
             current = "Checking results"
         elif "finished" in text.lower() or text.startswith("Maps"):
@@ -1020,7 +1016,7 @@ class ReconstructionTab(QWidget):
         self.log_message.emit(message)
         self.build_stopped.emit()
         if not (self.worker and self.worker.should_stop):
-            QMessageBox.critical(self, "Reconstruction Failed", message)
+            QMessageBox.critical(self, "Reconstruction failed", message)
 
     def view_results(self):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.project_folder())))

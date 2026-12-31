@@ -861,15 +861,15 @@ class DroneMetadataExtractor:
         from photo_files import find_photos
 
         start_time = time.time()
-        print(f"Processing photos in: {self.image_dir}")
+        print(f"Processing images in: {self.image_dir}")
         
         dng_files = find_photos(self.image_dir)
         
         if not dng_files:
-            print("No photo files found in directory!")
+            print("No image files found in directory!")
             return pd.DataFrame()
         
-        print(f"Found {len(dng_files)} photos")
+        print(f"Found {len(dng_files)} images")
         print(f"Using {self.max_workers} parallel workers for processing")
         if self.auto_detect_camera:
             try:
@@ -959,15 +959,15 @@ class DroneMetadataExtractor:
         """
         from photo_files import find_photos
 
-        print(f"Processing photos in: {self.image_dir}")
+        print(f"Processing images in: {self.image_dir}")
         
         dng_files = find_photos(self.image_dir)
         
         if not dng_files:
-            print("No photo files found in directory!")
+            print("No image files found in directory!")
             return pd.DataFrame()
         
-        print(f"Found {len(dng_files)} photos")
+        print(f"Found {len(dng_files)} images")
         
         # Process each image
         for i, image_path in enumerate(dng_files, 1):

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Flight Analysis Tab - flight paths and survey pattern from the photo metadata
+Flight analysis Tab - flight paths and survey pattern from the photo metadata
 """
 
 import os
@@ -15,6 +15,7 @@ from PySide6.QtGui import QFont, QPixmap
 
 sys.path.append(str(Path(__file__).parent.parent))
 from flight_path_plotter import FlightPathAnalyzer
+from gui_support import match_fields, BUTTON_SPACING, button_row, make_primary
 
 class FlightAnalysisWorker(QThread):
     """Worker thread for flight analysis"""
@@ -63,7 +64,7 @@ class FlightAnalysisWorker(QThread):
                 return
             
             self.progress_updated.emit(100, "Flight analysis completed")
-            self.log_message.emit("✅ Flight analysis completed successfully")
+            self.log_message.emit("Flight analysis completed successfully")
             
             self.analysis_completed.emit(self.output_dir)
             
@@ -94,18 +95,19 @@ class StreamlinedFlightAnalysisTab(QWidget):
         layout = QVBoxLayout(self)
         
         # Header
-        header_label = QLabel("Flight Analysis")
+        header_label = QLabel("Flight analysis")
         header_label.setFont(QFont("Arial", 16, QFont.Bold))
         layout.addWidget(header_label)
         
         # Description
-        desc_label = QLabel("Plot flight paths and check the survey pattern. The Reconstruction tab builds the orthomosaic.")
+        desc_label = QLabel("Plot flight paths and check the survey pattern. The Build tab makes the ortho.")
         desc_label.setWordWrap(True)
         layout.addWidget(desc_label)
         
         # Input settings group
-        input_group = QGroupBox("Input Settings")
+        input_group = QGroupBox("Input settings")
         input_layout = QGridLayout(input_group)
+        input_layout.setSpacing(BUTTON_SPACING)
         
         # Metadata CSV
         input_layout.addWidget(QLabel("Metadata CSV:"), 0, 0)
@@ -113,28 +115,29 @@ class StreamlinedFlightAnalysisTab(QWidget):
         self.metadata_csv_edit.setPlaceholderText("CSV file from metadata extraction...")
         input_layout.addWidget(self.metadata_csv_edit, 0, 1)
         
-        browse_csv_btn = QPushButton("Browse...")
+        browse_csv_btn = QPushButton("Browse")
         browse_csv_btn.clicked.connect(self.browse_metadata_csv)
         input_layout.addWidget(browse_csv_btn, 0, 2)
         
         # Output directory
-        input_layout.addWidget(QLabel("Output Directory:"), 1, 0)
+        input_layout.addWidget(QLabel("Output directory:"), 1, 0)
         self.output_dir_edit = QLineEdit()
         self.output_dir_edit.setText("flight_analysis")
         input_layout.addWidget(self.output_dir_edit, 1, 1)
         
-        browse_out_btn = QPushButton("Browse...")
+        browse_out_btn = QPushButton("Browse")
         browse_out_btn.clicked.connect(self.browse_output_directory)
         input_layout.addWidget(browse_out_btn, 1, 2)
         
         layout.addWidget(input_group)
+        match_fields(self.metadata_csv_edit, self.output_dir_edit, browse_csv_btn, browse_out_btn)
         
         # Processing settings group
-        settings_group = QGroupBox("Processing Settings")
+        settings_group = QGroupBox("Processing settings")
         settings_layout = QGridLayout(settings_group)
         
         # Flight gap threshold
-        settings_layout.addWidget(QLabel("Flight Gap Threshold (seconds):"), 0, 0)
+        settings_layout.addWidget(QLabel("Flight gap threshold (seconds):"), 0, 0)
         self.flight_gap_spin = QSpinBox()
         self.flight_gap_spin.setRange(10, 300)
         self.flight_gap_spin.setValue(30)
@@ -144,28 +147,19 @@ class StreamlinedFlightAnalysisTab(QWidget):
         layout.addWidget(settings_group)
         
         # Processing controls
-        controls_group = QGroupBox("Processing Controls")
-        controls_layout = QHBoxLayout(controls_group)
-        
-        self.analyze_btn = QPushButton("✈️ Analyze Flight Path")
-        self.analyze_btn.setMinimumHeight(40)
+        self.analyze_btn = make_primary(QPushButton("Analyze flight path"))
         self.analyze_btn.clicked.connect(self.start_analysis)
         self.analyze_btn.setEnabled(False)
-        controls_layout.addWidget(self.analyze_btn)
-        
-        self.stop_btn = QPushButton("⏹️ Stop")
-        self.stop_btn.setMinimumHeight(40)
+
+        self.stop_btn = QPushButton("Stop")
         self.stop_btn.clicked.connect(self.stop_processing)
         self.stop_btn.setEnabled(False)
-        controls_layout.addWidget(self.stop_btn)
-        
-        self.view_results_btn = QPushButton("📊 View Results")
-        self.view_results_btn.setMinimumHeight(40)
+
+        self.view_results_btn = QPushButton("View results")
         self.view_results_btn.clicked.connect(self.view_results)
         self.view_results_btn.setEnabled(False)
-        controls_layout.addWidget(self.view_results_btn)
-        
-        layout.addWidget(controls_group)
+
+        layout.addLayout(button_row(self.analyze_btn, self.stop_btn, self.view_results_btn))
         
         # Progress bar
         self.progress_bar = QProgressBar()
@@ -178,7 +172,7 @@ class StreamlinedFlightAnalysisTab(QWidget):
         layout.addWidget(self.status_label)
         
         # Results preview area
-        preview_group = QGroupBox("Processing Results")
+        preview_group = QGroupBox("Processing results")
         preview_layout = QVBoxLayout(preview_group)
         
         # Create scroll area for results
@@ -194,12 +188,14 @@ class StreamlinedFlightAnalysisTab(QWidget):
         preview_layout.addWidget(scroll_area)
         
         layout.addWidget(preview_group)
+
+        self.metadata_csv_edit.textChanged.connect(self.check_inputs)
     
     def browse_metadata_csv(self):
         """Browse for metadata CSV file"""
         file_path, _ = QFileDialog.getOpenFileName(
-            self, "Select Metadata CSV", "",
-            "CSV Files (*.csv)"
+            self, "Select metadata CSV", "",
+            "CSV files (*.csv)"
         )
         if file_path:
             self.metadata_csv_edit.setText(file_path)
@@ -209,7 +205,7 @@ class StreamlinedFlightAnalysisTab(QWidget):
     def browse_output_directory(self):
         """Browse for output directory"""
         directory = QFileDialog.getExistingDirectory(
-            self, "Select Output Directory"
+            self, "Select Output directory"
         )
         if directory:
             self.output_dir_edit.setText(directory)
@@ -222,7 +218,6 @@ class StreamlinedFlightAnalysisTab(QWidget):
         # Load project settings
         self.load_project_settings()
         
-        self.status_label.setText("Ready - metadata available")
         self.check_inputs()
         
         self.log_message.emit("Metadata available for flight analysis")
@@ -240,22 +235,33 @@ class StreamlinedFlightAnalysisTab(QWidget):
                     self.metadata_csv_path = str(csv_path)
                 self.check_inputs()
     
-    def check_inputs(self):
+    def csv_path(self):
+        """The typed or pasted CSV path, without surrounding quotes."""
+        text = self.metadata_csv_edit.text().strip().strip("'\"").strip()
+        return str(Path(text).expanduser()) if text else ""
+
+    def check_inputs(self, *_):
         """Enable the analysis once a metadata CSV is available"""
-        self.metadata_csv_path = self.metadata_csv_edit.text().strip() or self.metadata_csv_path
-        ready = bool(self.metadata_csv_path) and Path(self.metadata_csv_path).exists()
+        if self.stop_btn.isEnabled():  # an analysis is running
+            return
+        self.metadata_csv_path = self.csv_path() or None
+        ready = bool(self.metadata_csv_path) and Path(self.metadata_csv_path).is_file()
         self.analyze_btn.setEnabled(ready)
-        self.status_label.setText("Ready to process" if ready
-                                  else "Please select metadata CSV file")
+        if ready:
+            self.status_label.setText("Ready to process")
+        elif self.metadata_csv_path:
+            self.status_label.setText("That metadata CSV file was not found")
+        else:
+            self.status_label.setText("Please select metadata CSV file")
     
     def start_analysis(self):
         """Start flight analysis process"""
         # Validate inputs
-        metadata_csv = self.metadata_csv_edit.text().strip()
+        metadata_csv = self.csv_path()
         output_dir = self.output_dir_edit.text().strip()
         
-        if not metadata_csv or not Path(metadata_csv).exists():
-            QMessageBox.warning(self, "Input Error", "Please select a valid metadata CSV file")
+        if not metadata_csv or not Path(metadata_csv).is_file():
+            QMessageBox.warning(self, "Input error", "Please select a valid metadata CSV file")
             return
         
         # Create output directory
@@ -284,7 +290,7 @@ class StreamlinedFlightAnalysisTab(QWidget):
     
     def stop_processing(self):
         """Stop current processing"""
-        if self.analysis_worker and self.analysis_worker.isRunning():
+        if self.stop_btn.isEnabled():  # an analysis is running
             self.analysis_worker.stop()
             self.analysis_worker.wait()
         
@@ -304,7 +310,7 @@ class StreamlinedFlightAnalysisTab(QWidget):
     
     def on_analysis_completed(self, output_dir):
         """Handle successful analysis completion"""
-        self.log_message.emit("✅ Flight analysis completed successfully")
+        self.log_message.emit("Flight analysis completed successfully")
         self.reset_ui()
         self.view_results_btn.setEnabled(True)
         self.status_label.setText("Flight analysis completed")
@@ -314,9 +320,9 @@ class StreamlinedFlightAnalysisTab(QWidget):
     
     def on_analysis_failed(self, error_message):
         """Handle analysis failure"""
-        self.log_message.emit(f"❌ Flight analysis failed: {error_message}")
+        self.log_message.emit(f"Flight analysis failed: {error_message}")
         self.reset_ui()
-        QMessageBox.critical(self, "Analysis Error", f"Flight analysis failed:\n{error_message}")
+        QMessageBox.critical(self, "Analysis error", f"Flight analysis failed:\n{error_message}")
     
     def show_analysis_results(self, output_dir):
         """Show analysis results in preview area"""
@@ -357,4 +363,4 @@ class StreamlinedFlightAnalysisTab(QWidget):
             else:  # Linux
                 os.system(f'xdg-open "{output_dir}"')
         else:
-            QMessageBox.information(self, "No Results", "No results directory found")
+            QMessageBox.information(self, "No results", "No results directory found")

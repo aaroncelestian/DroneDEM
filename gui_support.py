@@ -119,3 +119,93 @@ def existing_run(runs_dir: Path, preferred: str | None = None) -> Path | None:
     if path.is_dir() and ((path / "results").is_dir() or (path / "check.json").exists()):
         return path
     return None
+
+
+# One look for every push button in the app.
+BUTTON_STYLE = """
+QLineEdit[field="true"] {
+    border: 1px solid #c9ced3; border-radius: 5px; padding: 0 9px; min-height: 28px;
+    background: white; color: #2b333b;
+    selection-background-color: #2f6fb3; selection-color: white;
+}
+QLineEdit[field="true"]:focus { border-color: #2f6fb3; }
+QLineEdit[field="true"]:disabled { background: #f4f5f6; color: #a0a6ac; border-color: #e0e3e6; }
+QPushButton {
+    background: #f4f5f6; color: #2b333b; border: 1px solid #c9ced3; border-radius: 5px;
+    padding: 0 14px; min-height: 28px; min-width: 44px; font-size: 13px;
+}
+QPushButton:hover { background: #e9ecef; }
+QPushButton:pressed { background: #dde1e5; }
+QPushButton:focus { border-color: #2f6fb3; }
+QPushButton:disabled { background: #f4f5f6; color: #a0a6ac; border-color: #e0e3e6; }
+QPushButton[primary="true"], QDialogButtonBox QPushButton:default,
+QMessageBox QPushButton:default {
+    background: #2f6fb3; color: white; border: 1px solid #2f6fb3; font-weight: 600;
+}
+QPushButton[primary="true"]:hover, QDialogButtonBox QPushButton:default:hover,
+QMessageBox QPushButton:default:hover { background: #285f9a; border-color: #285f9a; }
+QPushButton[primary="true"]:pressed, QDialogButtonBox QPushButton:default:pressed,
+QMessageBox QPushButton:default:pressed { background: #225285; border-color: #225285; }
+QPushButton[primary="true"]:disabled, QDialogButtonBox QPushButton:default:disabled {
+    background: #b9c6d4; border-color: #b9c6d4; color: white;
+}
+QPushButton[compact="true"] { padding: 0 8px; min-width: 0; }
+QPushButton#statusButton { min-height: 20px; padding: 0 10px; font-size: 12px; }
+QPushButton::menu-indicator { image: none; width: 0; }
+"""
+BUTTON_SPACING = 8
+
+
+def apply_button_style():
+    """Give every push button in the running app the shared look."""
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance()
+    if app is not None and BUTTON_STYLE not in app.styleSheet():
+        app.setStyleSheet(app.styleSheet() + BUTTON_STYLE)
+
+
+def make_primary(button):
+    """Mark the main action of a tab or window."""
+    from PySide6.QtCore import Qt
+    button.setProperty("primary", True)
+    if button.testAttribute(Qt.WA_WState_Polished):
+        button.style().unpolish(button)
+        button.style().polish(button)
+    return button
+
+
+def button_row(*buttons):
+    """A left-aligned row of buttons that keep their natural width."""
+    from PySide6.QtWidgets import QHBoxLayout
+    row = QHBoxLayout()
+    row.setContentsMargins(0, 6, 0, 6)
+    row.setSpacing(BUTTON_SPACING)
+    for button in buttons:
+        button.ensurePolished()
+        row.addWidget(button)
+    row.addStretch(1)
+    return row
+
+
+def equal_widths(*buttons):
+    """Give a group of buttons the width of the widest one."""
+    for button in buttons:
+        button.ensurePolished()
+    # A style sheet min-width would override setMinimumWidth, so set it there.
+    width = max(button.fontMetrics().horizontalAdvance(button.text()) for button in buttons) + 2
+    for button in buttons:
+        floor = 0 if button.property("compact") else 44
+        button.setStyleSheet(f"QPushButton {{ min-width: {max(width, floor)}px; }}")
+
+
+def match_fields(*widgets):
+    """Give text fields the height of the buttons beside them.
+
+    Pass the neighbouring buttons too, so macOS lines them up exactly.
+    """
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QLineEdit
+    for widget in widgets:
+        if isinstance(widget, QLineEdit):
+            widget.setProperty("field", True)
+        widget.setAttribute(Qt.WA_LayoutUsesWidgetRect)

@@ -75,7 +75,7 @@ def _open_source(source: Path):
 
 
 def _vertical_scale(crs) -> float:
-    """Metres per vertical unit. USGS DEMs are usually already in metres."""
+    """Meters per vertical unit. USGS DEMs are usually already in meters."""
     if crs is None:
         return 1.0
     try:

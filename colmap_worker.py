@@ -7,7 +7,7 @@ and the process aborts when both are present.
 
 Usage: python colmap_worker.py <project folder>
 
-Reads  <project>/cameras_in.json   photo names, positions in local metres, lens
+Reads  <project>/cameras_in.json   photo names, positions in local meters, lens
 Writes <project>/sfm/              COLMAP database and model
        <project>/cameras.json      solved cameras and quality figures
        <project>/undistorted/      undistorted photos and model for OpenMVS
@@ -65,13 +65,13 @@ def extract(project, settings):
 
 
 def write_priors(database, settings):
-    """Store the camera positions in local metres, and the calibrated lens if there is one."""
+    """Store the camera positions in local meters, and the calibrated lens if there is one."""
     positions = {p["name"]: p for p in settings["photos"]}
     db = pycolmap.Database.open(database)
     names_by_id = {image.image_id: image.name for image in db.read_all_images()}
     priors = db.read_all_pose_priors()
     if len(priors) != len(positions):
-        raise RuntimeError(f"Only {len(priors)} of {len(positions)} photos have GPS in their EXIF")
+        raise RuntimeError(f"Only {len(priors)} of {len(positions)} images have GPS in their EXIF")
     for prior in priors:
         photo = positions[names_by_id[prior.corr_data_id.id]]
         prior.position = np.array(photo["position"], dtype=float)
@@ -96,7 +96,7 @@ def solve(project, database, settings):
     model_dir = project / "sfm" / "models"
     done = project / "sfm" / "mapping_done.json"
     if done.exists() and json.loads(done.read_text()) == settings:
-        print("Reusing the placed photos from the last run", flush=True)
+        print("Reusing the placed images from the last run", flush=True)
         folders = [f for f in model_dir.iterdir() if (f / "images.bin").exists()]
         models = {f.name: pycolmap.Reconstruction(f) for f in folders}
         return finish(project, database, models, settings)
@@ -176,8 +176,8 @@ def refine(model, priors, rounds=3, refine_distortion=False, firm=False):
 def tie_to_terrain(model, priors, terrain, offset, rounds=6):
     """Use known terrain as ground control for the camera heights.
 
-    The barometer drifts by metres, and a large block of straight-down photos can bend by
-    tens of metres with almost no effect on pixel error. The photos do measure height above
+    The barometer drifts by meters, and a large block of straight-down photos can bend by
+    tens of meters with almost no effect on pixel error. The photos do measure height above
     ground well, so the smooth part of the gap to known terrain is taken out of the model,
     each camera is tied to known ground plus its measured height, and the model is adjusted.
     One value per camera leaves detail smaller than a photo's footprint to the photos.
@@ -300,7 +300,7 @@ def export(project, models, settings):
         "lens": {"model": "OPENCV",
                  "params": [float(v) for v in next(iter(best.cameras.values())).params]}}
     (project / "cameras.json").write_text(json.dumps(result))
-    print(f"Placed {len(cameras)} photos, error {result['reprojection_error_px']:.2f} px, "
+    print(f"Placed {len(cameras)} images, error {result['reprojection_error_px']:.2f} px, "
           f"{result['points']} points", flush=True)
 
 

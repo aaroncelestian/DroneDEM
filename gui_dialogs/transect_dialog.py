@@ -13,7 +13,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QMessageBox, QPushButton, QVBoxLayout)
 
-from gui_support import ZoomPanView
+from gui_support import BUTTON_SPACING, ZoomPanView, make_primary
 from topo_transects import build_user_transects
 
 
@@ -138,7 +138,6 @@ class TransectDialog(QDialog):
         row.addWidget(self.name_edit)
         remove = QPushButton("Remove selected")
         remove.clicked.connect(self.remove_selected)
-        row.addWidget(remove)
         row.addStretch()
         layout.addLayout(row)
 
@@ -148,14 +147,19 @@ class TransectDialog(QDialog):
         body.addWidget(self.canvas, 1)
         self.list = QListWidget()
         self.list.setMinimumWidth(220)
-        body.addWidget(self.list)
+        side = QVBoxLayout()
+        side.setSpacing(BUTTON_SPACING)
+        side.addWidget(self.list, 1)
+        side.addWidget(remove)
+        body.addLayout(side)
         layout.addLayout(body, 1)
 
         buttons = QHBoxLayout()
+        buttons.setSpacing(BUTTON_SPACING)
         buttons.addStretch()
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
-        draw = QPushButton("Draw profiles")
+        draw = make_primary(QPushButton("Draw profiles"))
         draw.clicked.connect(self.draw)
         draw.setDefault(True)
         buttons.addWidget(cancel)

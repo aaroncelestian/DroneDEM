@@ -267,7 +267,7 @@ def main():
         # Create visualization
         viz_path = diagnostic.create_positioning_visualization("gps_positioning_debug/gps_positioning_analysis.png")
         
-        print(f"✅ GPS diagnostic completed:")
+        print(f"GPS diagnostic completed:")
         print(f"  Report: {report_path}")
         print(f"  Visualization: {viz_path}")
         

@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHBoxLayou
                                QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from gui_dialogs.transect_dialog import _hillshade
-from gui_support import ZoomPanView
+from gui_support import BUTTON_SPACING, ZoomPanView, make_primary
 from pit_map import FEATURE_KINDS, build_pit_map, feature_kind, kind_key, load_pits, next_name
 
 
@@ -154,21 +154,23 @@ class PitDialog(QDialog):
         self.list.itemChanged.connect(self.on_renamed)
         side.addWidget(self.list, 1)
         edits = QHBoxLayout()
+        edits.setSpacing(BUTTON_SPACING)
         rename = QPushButton("Rename selected")
         rename.clicked.connect(self.rename_selected)
         remove = QPushButton("Remove selected")
         remove.clicked.connect(self.remove_selected)
-        edits.addWidget(rename)
-        edits.addWidget(remove)
+        edits.addWidget(rename, 1)
+        edits.addWidget(remove, 1)
         side.addLayout(edits)
         body.addLayout(side)
         layout.addLayout(body, 1)
 
         buttons = QHBoxLayout()
+        buttons.setSpacing(BUTTON_SPACING)
         buttons.addStretch()
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
-        draw = QPushButton("Make feature map")
+        draw = make_primary(QPushButton("Make feature map"))
         draw.clicked.connect(self.draw)
         for button in (rename, remove, cancel, draw):
             button.setAutoDefault(False)

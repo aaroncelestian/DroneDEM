@@ -47,12 +47,12 @@ def main():
     current_dir = Path(__file__).parent
     metadata_csv = current_dir / "image_metadata_with_xmp_corrected_gps_coordinates.csv"
     
-    print("🎬 Drone Flight Time-lapse Generator")
+    print("Drone Flight Time-lapse Generator")
     print("=" * 50)
     
     # Check metadata file
     if not metadata_csv.exists():
-        print(f"❌ Error: Metadata CSV not found at {metadata_csv}")
+        print(f"Error: Metadata CSV not found at {metadata_csv}")
         print("Please ensure the metadata file exists.")
         return 1
     
@@ -60,7 +60,7 @@ def main():
     image_directory = find_drone_images()
     
     if image_directory is None:
-        print("\n❌ Could not find drone images automatically.")
+        print("\nCould not find drone images automatically.")
         print("\nPlease specify the path to your drone images:")
         print("Example locations:")
         print("  - Desktop/drone_survey_images/")
@@ -72,14 +72,14 @@ def main():
         if user_path:
             image_directory = Path(user_path)
             if not image_directory.exists():
-                print(f"❌ Directory not found: {image_directory}")
+                print(f"Directory not found: {image_directory}")
                 return 1
         else:
-            print("❌ No path provided. Exiting.")
+            print("No path provided. Exiting.")
             return 1
     
-    print(f"\n📁 Using image directory: {image_directory}")
-    print(f"📊 Using metadata: {metadata_csv}")
+    print(f"\nUsing image directory: {image_directory}")
+    print(f"Using metadata: {metadata_csv}")
     
     # Create generator
     generator = FlightTimelapseGenerator(
@@ -89,7 +89,7 @@ def main():
     )
     
     # Ask user for preferences
-    print("\n⚙️  Time-lapse Configuration:")
+    print("\nTime-lapse Configuration:")
     
     try:
         fps = int(input("Frame rate (FPS) [default: 10]: ") or "10")
@@ -102,7 +102,7 @@ def main():
     except ValueError:
         max_images = None
     
-    resolution_input = input("Video resolution [default: 1920x1080]: ").strip() or "1920x1080"
+    resolution_input = input("Movie resolution [default: 1920x1080]: ").strip() or "1920x1080"
     try:
         width, height = map(int, resolution_input.split('x'))
         generator.frame_width = width
@@ -122,13 +122,13 @@ def main():
     if not output_name.endswith('.mp4'):
         output_name += '.mp4'
     
-    print(f"\n🎬 Generating time-lapse video...")
-    print(f"   📹 Output: {output_name}")
-    print(f"   🎯 FPS: {fps}")
-    print(f"   📐 Resolution: {generator.frame_width}x{generator.frame_height}")
-    print(f"   🖼️  Max images: {max_images or 'all'}")
-    print(f"   🗺️  Flight path: {'Yes' if show_flight_path else 'No'}")
-    print(f"   📊 Metadata: {'Yes' if show_metadata else 'No'}")
+    print(f"\nGenerating time-lapse movie...")
+    print(f"   Output: {output_name}")
+    print(f"   FPS: {fps}")
+    print(f"   Resolution: {generator.frame_width}x{generator.frame_height}")
+    print(f"   Max images: {max_images or 'all'}")
+    print(f"   Flight path: {'Yes' if show_flight_path else 'No'}")
+    print(f"   Metadata: {'Yes' if show_metadata else 'No'}")
     
     # Generate time-lapse
     success = generator.generate_timelapse(
@@ -138,12 +138,12 @@ def main():
     )
     
     if success:
-        print(f"\n✅ Time-lapse video generated successfully!")
-        print(f"📹 Video: {current_dir / output_name}")
-        print(f"📄 Report: {current_dir / output_name.replace('.mp4', '.txt')}")
-        print(f"\n🎉 You can now view your drone survey time-lapse!")
+        print(f"\nTime-lapse movie generated successfully!")
+        print(f"Movie: {current_dir / output_name}")
+        print(f"Report: {current_dir / output_name.replace('.mp4', '.txt')}")
+        print(f"\nYou can now view your drone survey time-lapse!")
     else:
-        print(f"\n❌ Time-lapse generation failed. Check the logs above for details.")
+        print(f"\nTime-lapse generation failed. Check the logs above for details.")
     
     return 0 if success else 1
 

@@ -28,10 +28,11 @@ _reexec_project_venv()
 from PySide6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QVBoxLayout, 
                                QHBoxLayout, QWidget, QLabel, QProgressBar, QTextEdit,
                                QMenuBar, QStatusBar, QSplitter, QFrame, QMessageBox,
-                               QToolButton)
+                               QPushButton)
 from PySide6.QtCore import Qt, QThread, QTimer, Signal, QSettings
 from PySide6.QtGui import QIcon, QFont, QPixmap, QAction
 from flythrough_gl import prepare_app_format
+from gui_support import apply_button_style
 
 # Import our custom tab widgets
 from gui_tabs.project_manager_tab import ProjectManagerTab
@@ -103,7 +104,7 @@ class DroneDEMMainWindow(QMainWindow):
         self.tab_widget.addTab(self.project_tab, "1  Project")
 
         self.metadata_tab = MetadataExtractionTab(self)
-        self.tab_widget.addTab(self.metadata_tab, "2  Photos")
+        self.tab_widget.addTab(self.metadata_tab, "2  Images")
 
         self.flight_tab = StreamlinedFlightAnalysisTab(self)
         self.tab_widget.addTab(self.flight_tab, "3  Flight")
@@ -155,7 +156,7 @@ class DroneDEMMainWindow(QMainWindow):
         log_layout = QVBoxLayout(log_frame)
         
         # Log header
-        log_header = QLabel("Processing Log")
+        log_header = QLabel("Processing log")
         log_header.setFont(QFont("Arial", 10, QFont.Bold))
         log_layout.addWidget(log_header)
         
@@ -169,7 +170,7 @@ class DroneDEMMainWindow(QMainWindow):
         
         # Add welcome message
         self.add_log_message("DroneDEM ready")
-        self.add_log_message("Create a project, extract photo metadata, then build the DEM")
+        self.add_log_message("Create a project, extract image metadata, then build the DEM")
         
         return log_frame
     
@@ -180,19 +181,19 @@ class DroneDEMMainWindow(QMainWindow):
         # File menu
         file_menu = menubar.addMenu("File")
         
-        new_project_action = QAction("New Project", self)
+        new_project_action = QAction("New project", self)
         new_project_action.setShortcut("Ctrl+N")
         new_project_action.triggered.connect(self.project_tab.new_project)
         file_menu.addAction(new_project_action)
         
-        open_project_action = QAction("Open Project", self)
+        open_project_action = QAction("Open project", self)
         open_project_action.setShortcut("Ctrl+O")
         open_project_action.triggered.connect(self.project_tab.open_project)
         file_menu.addAction(open_project_action)
         
         file_menu.addSeparator()
 
-        export_maps_action = QAction("Export Maps...", self)
+        export_maps_action = QAction("Export maps", self)
         export_maps_action.setShortcut("Ctrl+E")
         export_maps_action.triggered.connect(self.export_maps)
         file_menu.addAction(export_maps_action)
@@ -207,14 +208,14 @@ class DroneDEMMainWindow(QMainWindow):
         # Tools menu
         tools_menu = menubar.addMenu("Tools")
         
-        self.log_action = QAction("Show Log", self)
+        self.log_action = QAction("Show log", self)
         self.log_action.setCheckable(True)
         self.log_action.setChecked(True)
         self.log_action.setShortcut("Ctrl+L")
         self.log_action.toggled.connect(self.toggle_log)
         tools_menu.addAction(self.log_action)
 
-        clear_log_action = QAction("Clear Log", self)
+        clear_log_action = QAction("Clear log", self)
         clear_log_action.triggered.connect(self.clear_log)
         tools_menu.addAction(clear_log_action)
         
@@ -225,18 +226,18 @@ class DroneDEMMainWindow(QMainWindow):
         # Help menu
         help_menu = menubar.addMenu("Help")
 
-        guide_action = QAction("User Guide", self)
+        guide_action = QAction("User guide", self)
         guide_action.setShortcut("F1")
         guide_action.triggered.connect(self.show_user_guide)
         help_menu.addAction(guide_action)
 
-        camera_help_action = QAction("Camera Settings", self)
+        camera_help_action = QAction("Camera settings", self)
         camera_help_action.triggered.connect(self.show_camera_help)
         help_menu.addAction(camera_help_action)
 
         help_menu.addSeparator()
 
-        update_action = QAction("Check for Updates...", self)
+        update_action = QAction("Check for updates", self)
         update_action.triggered.connect(self.show_updates)
         help_menu.addAction(update_action)
 
@@ -261,8 +262,8 @@ class DroneDEMMainWindow(QMainWindow):
         self.progress_bar.setVisible(False)
         self.status_bar.addWidget(self.progress_bar)
 
-        self.log_button = QToolButton()
-        self.log_button.setAutoRaise(True)
+        self.log_button = QPushButton()
+        self.log_button.setObjectName("statusButton")
         self.log_button.clicked.connect(self.log_action.toggle)
         self.log_button.setToolTip("Show or hide the processing log")
         self.status_bar.addPermanentWidget(self.log_button)
@@ -275,6 +276,7 @@ class DroneDEMMainWindow(QMainWindow):
     
     def apply_styling(self):
         """Apply custom styling to the application"""
+        apply_button_style()
         self.setStyleSheet("""
             QMainWindow {
                 background-color: #f0f0f0;
@@ -400,12 +402,12 @@ class DroneDEMMainWindow(QMainWindow):
         QMessageBox.about(
             self, "About DroneDEM",
             f"DroneDEM {VERSION}\n\n"
-            "Turn drone photos into a surface model, bare-ground model and orthomosaic.\n\n"
+            "Turn drone images into a surface model, bare-ground model and ortho.\n\n"
             "Workflow:\n"
-            "1. Create a project and choose the photo folder\n"
+            "1. Create a project and choose the image folder\n"
             "2. Extract GPS and camera metadata\n"
             "3. Check the flight path\n"
-            "4. Build the DEM and orthomosaic\n"
+            "4. Build the DEM and ortho\n"
             "5. Review maps and make relief products\n"
             "6. Place fly-through shots and make a movie\n\n"
             "This application uses COLMAP and OpenMVS. OpenMVS is licensed under AGPLv3.")
@@ -436,9 +438,9 @@ class DroneDEMMainWindow(QMainWindow):
             if hasattr(tab, 'load_project_settings'):
                 try:
                     tab.load_project_settings()
-                    self.add_log_message(f"✅ Loaded settings for {tab.__class__.__name__}")
+                    self.add_log_message(f"Loaded settings for {tab.__class__.__name__}")
                 except Exception as e:
-                    self.add_log_message(f"⚠️ Error loading settings for {tab.__class__.__name__}: {str(e)}")
+                    self.add_log_message(f"Error loading settings for {tab.__class__.__name__}: {str(e)}")
         
         self.add_log_message("Project settings loaded - tabs will use saved image directory automatically")
     

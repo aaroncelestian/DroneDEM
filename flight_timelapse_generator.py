@@ -316,10 +316,10 @@ class FlightTimelapseGenerator:
         )
         
         if not video_writer.isOpened():
-            self.logger.error("Could not open video writer")
+            self.logger.error("Could not open movie writer")
             return False
         
-        self.logger.info(f"Generating time-lapse video with {len(self.metadata_df)} frames at {fps} FPS")
+        self.logger.info(f"Generating time-lapse movie with {len(self.metadata_df)} frames at {fps} FPS")
         
         try:
             for index, row in self.metadata_df.iterrows():
@@ -348,7 +348,7 @@ class FlightTimelapseGenerator:
                     self.logger.info(f"Processed {index + 1}/{len(self.metadata_df)} frames")
             
             video_writer.release()
-            self.logger.info(f"Time-lapse video saved to: {output_path}")
+            self.logger.info(f"Time-lapse movie saved to: {output_path}")
             
             # Generate summary report
             self._generate_report(output_path, len(self.metadata_df))
@@ -372,7 +372,7 @@ class FlightTimelapseGenerator:
             report_content = f"""Flight Time-lapse Generation Report
 =====================================
 
-Video File: {video_path.name}
+Movie File: {video_path.name}
 Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}
 
 Flight Details:
@@ -380,14 +380,14 @@ Flight Details:
 - Flight Start: {start_time.strftime('%Y-%m-%d %H:%M:%S')}
 - Flight End: {end_time.strftime('%Y-%m-%d %H:%M:%S')}
 - Flight Duration: {duration}
-- Video Duration: {frame_count / self.fps:.1f} seconds
-- Video Frame Rate: {self.fps} FPS
+- Movie Duration: {frame_count / self.fps:.1f} seconds
+- Movie Frame Rate: {self.fps} FPS
 
 Geographic Coverage:
 - Latitude Range: {self.flight_bounds['min_lat']:.6f} to {self.flight_bounds['max_lat']:.6f}
 - Longitude Range: {self.flight_bounds['min_lon']:.6f} to {self.flight_bounds['max_lon']:.6f}
 
-Video Settings:
+Movie Settings:
 - Resolution: {self.frame_width}x{self.frame_height}
 - Codec: {self.video_codec}
 - Flight Path Overlay: {'Enabled' if self.show_flight_path else 'Disabled'}
@@ -402,17 +402,17 @@ Video Settings:
 
 def main():
     """Command-line interface for the time-lapse generator."""
-    parser = argparse.ArgumentParser(description='Generate time-lapse video from drone survey flights')
+    parser = argparse.ArgumentParser(description='Generate time-lapse movie from drone survey flights')
     
     parser.add_argument('image_directory', help='Directory containing drone images')
     parser.add_argument('metadata_csv', help='CSV file with image metadata')
     parser.add_argument('--output-dir', help='Output directory (default: parent of image directory)')
-    parser.add_argument('--fps', type=int, default=10, help='Video frame rate (default: 10)')
+    parser.add_argument('--fps', type=int, default=10, help='Movie frame rate (default: 10)')
     parser.add_argument('--max-images', type=int, help='Maximum number of images to process')
-    parser.add_argument('--output-name', default='flight_timelapse.mp4', help='Output video filename')
+    parser.add_argument('--output-name', default='flight_timelapse.mp4', help='Output movie filename')
     parser.add_argument('--no-flight-path', action='store_true', help='Disable flight path overlay')
     parser.add_argument('--no-metadata', action='store_true', help='Disable metadata overlay')
-    parser.add_argument('--resolution', default='1920x1080', help='Video resolution (WIDTHxHEIGHT)')
+    parser.add_argument('--resolution', default='1920x1080', help='Movie resolution (WIDTHxHEIGHT)')
     
     args = parser.parse_args()
     

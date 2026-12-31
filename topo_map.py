@@ -6,7 +6,7 @@ Usage: python topo_map.py [run folder or DEM .tif] [--interval 1] [--feet] [--su
        (default: ~/DroneDEM_runs/full)
 
   --interval N   height between contour lines; chosen from the relief if left out
-  --feet         contour in feet instead of metres
+  --feet         contour in feet instead of meters
   --surface      use the surface with plants and objects instead of the bare ground
   --plain        white background instead of soft shading
 
@@ -15,7 +15,7 @@ A run writes to <run folder>/products; a separate DEM writes to a folder beside 
   topo_map.png       the same map as a picture
   contours.geojson   the contour lines with their heights, for QGIS and other GIS programs
 
-Heights in the DEM are taken to be metres.
+Heights in the DEM are taken to be meters.
 """
 
 import argparse
@@ -74,7 +74,7 @@ def find_source(source, surface=False):
 
 
 def load_grid(path):
-    """Read a DEM onto a metre grid of at most MAX_CELLS a side."""
+    """Read a DEM onto a meter grid of at most MAX_CELLS a side."""
     with rasterio.open(path) as src:
         if src.crs is None:
             raise ValueError(f"{path.name} has no coordinate system, so it can't be mapped.")
@@ -248,7 +248,7 @@ def build_topo_map(source, interval=None, feet=False, surface=False, shaded=True
     bounds = (grid.c + cols.min() * cell - pad, grid.f - (rows.max() + 1) * cell - pad,
               grid.c + (cols.max() + 1) * cell + pad, grid.f - rows.min() * cell + pad)
     wide, tall = bounds[2] - bounds[0], bounds[3] - bounds[1]
-    size = 17.0 / max(wide, tall)  # inches per metre
+    size = 17.0 / max(wide, tall)  # inches per meter
     fig, ax = plt.subplots(figsize=(max(9.0, wide * size) + 2, max(7.0, tall * size) + 2.5))
     rgb = np.ones((*z.shape, 3))
     if shaded:

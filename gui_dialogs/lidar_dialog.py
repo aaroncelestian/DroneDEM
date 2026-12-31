@@ -9,6 +9,7 @@ from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
                                QMessageBox, QPushButton, QVBoxLayout)
 
+from gui_support import match_fields, BUTTON_SPACING, make_primary
 from import_lidar import import_lidar, lidar_info
 
 
@@ -46,10 +47,12 @@ class LidarDialog(QDialog):
         self.setWindowTitle("Import lidar")
         self.resize(560, 280)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(
+        intro = QLabel(
             "Import a USGS lidar DEM to compare with this drone survey. "
             "The comparison maps and check numbers are updated. "
-            "The drone DEM itself is not rebuilt."))
+            "The drone DEM itself is not rebuilt.")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
 
         self.current = QLabel(self._current_text())
         self.current.setWordWrap(True)
@@ -60,12 +63,13 @@ class LidarDialog(QDialog):
         self.path_edit = QLineEdit()
         self.path_edit.setPlaceholderText("GeoTIFF, or a folder of USGS tiles")
         row.addWidget(self.path_edit, 1)
-        file_btn = QPushButton("File...")
+        file_btn = QPushButton("File")
         file_btn.clicked.connect(self.browse_file)
-        folder_btn = QPushButton("Folder...")
+        folder_btn = QPushButton("Folder")
         folder_btn.clicked.connect(self.browse_folder)
         row.addWidget(file_btn)
         row.addWidget(folder_btn)
+        match_fields(self.path_edit, file_btn, folder_btn)
         layout.addLayout(row)
 
         self.status = QLabel("")
@@ -73,17 +77,18 @@ class LidarDialog(QDialog):
         layout.addWidget(self.status)
 
         buttons = QHBoxLayout()
+        buttons.setSpacing(BUTTON_SPACING)
         self.download_btn = QPushButton("Download USGS 3DEP")
         self.download_btn.setToolTip("Download the current USGS 3DEP elevation for this survey.")
         self.download_btn.clicked.connect(self.start_download)
-        self.import_btn = QPushButton("Import")
+        self.import_btn = make_primary(QPushButton("Import"))
         self.import_btn.clicked.connect(self.start_import)
         close_btn = QPushButton("Close")
         close_btn.clicked.connect(self.reject)
         buttons.addWidget(self.download_btn)
         buttons.addStretch()
-        buttons.addWidget(self.import_btn)
         buttons.addWidget(close_btn)
+        buttons.addWidget(self.import_btn)
         layout.addLayout(buttons)
 
     def _current_text(self):

@@ -822,7 +822,7 @@ class FlightPathAnalyzer:
             if all_intervals:
                 mean_interval = np.mean(all_intervals)
                 if mean_interval < 2 or mean_interval > 4:
-                    f.write(f"⚠ Warning: Image intervals vary from expected 3s (mean: {mean_interval:.1f}s)\n")
+                    f.write(f"Warning: Image intervals vary from expected 3s (mean: {mean_interval:.1f}s)\n")
                 else:
                     f.write(f"✓ Good: Image intervals consistent with 3s target (mean: {mean_interval:.1f}s)\n")
             
@@ -833,7 +833,7 @@ class FlightPathAnalyzer:
                 if len(all_alts) > 0:
                     alt_std = all_alts.std()
                     if alt_std > 5:  # More than 5m variation
-                        f.write(f"⚠ Warning: Large altitude variation (±{alt_std:.1f}m)\n")
+                        f.write(f"Warning: Large altitude variation (±{alt_std:.1f}m)\n")
                     else:
                         f.write(f"✓ Good: Consistent flight altitude (±{alt_std:.1f}m)\n")
             
@@ -846,7 +846,7 @@ class FlightPathAnalyzer:
                     mean_spacing = distances.mean()
                     
                     if mean_spacing > expected_spacing * 1.5:
-                        f.write(f"⚠ Warning: Large image spacing ({mean_spacing:.1f}m) may reduce overlap\n")
+                        f.write(f"Warning: Large image spacing ({mean_spacing:.1f}m) may reduce overlap\n")
                     elif mean_spacing < expected_spacing * 0.5:
                         f.write(f"ℹ Info: Very dense coverage ({mean_spacing:.1f}m spacing) - more than needed\n")
                     else:

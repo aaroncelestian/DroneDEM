@@ -90,7 +90,7 @@ def next_name(features, kind) -> str:
 
 
 def read(path, bounds, cell):
-    """Heights inside `bounds`, averaged to `cell` metres."""
+    """Heights inside `bounds`, averaged to `cell` meters."""
     with rasterio.open(path) as src:
         shape = (round((bounds[3] - bounds[1]) / cell), round((bounds[2] - bounds[0]) / cell))
         return src.read(1, window=from_bounds(*bounds, src.transform), out_shape=shape,
@@ -322,7 +322,7 @@ def build_pit_map(run, pits, log=print):
                    ncol=2 if len(kinds) > 4 else 1, fontsize=12 if len(kinds) <= 10 else 9,
                    frameon=False)
         fig.text(0.77, 0.06, "Coordinates: WGS84 decimal degrees.\n"
-                 "Gaps in photo coverage are filled with estimates.", fontsize=13, va="top")
+                 "Gaps in image coverage are filled with estimates.", fontsize=13, va="top")
         pages.append((fig, filename))
 
     with PdfPages(products / "dem_pits_latlong.pdf") as pdf:

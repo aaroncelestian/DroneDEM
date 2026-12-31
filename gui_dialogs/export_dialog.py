@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLa
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QPushButton, QVBoxLayout)
 
+from gui_support import match_fields, BUTTON_SPACING, make_primary
 from map_export import GIS, PICTURE, PREVIEW, catalog, export_maps
 
 
@@ -48,11 +49,13 @@ class ExportDialog(QDialog):
         self.setWindowTitle("Export maps")
         self.resize(560, 620)
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel(
+        intro = QLabel(
             "Write maps from this run to a folder you choose. Preview pictures are the "
             "maps shown in this tab. Full-resolution pictures come from the GeoTIFF. "
-            "GIS files keep the map coordinates. A full-resolution orthomosaic picture "
-            "can be large."))
+            "GIS files keep the map coordinates. A full-resolution ortho picture "
+            "can be large.")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
 
         self.list = QListWidget()
         self.items = catalog(self.run)
@@ -70,6 +73,7 @@ class ExportDialog(QDialog):
         layout.addWidget(self.list, 1)
 
         pick = QHBoxLayout()
+        pick.setSpacing(BUTTON_SPACING)
         all_btn = QPushButton("Select all")
         all_btn.clicked.connect(lambda: self._set_all(True))
         none_btn = QPushButton("Select none")
@@ -101,9 +105,10 @@ class ExportDialog(QDialog):
         default = Path.home() / "Desktop" / f"{self.run.name}_maps"
         self.dest_edit.setText(str(default))
         dest.addWidget(self.dest_edit, 1)
-        browse = QPushButton("Browse...")
+        browse = QPushButton("Browse")
         browse.clicked.connect(self.browse)
         dest.addWidget(browse)
+        match_fields(self.dest_edit, browse)
         layout.addLayout(dest)
 
         self.status = QLabel("")
@@ -111,13 +116,14 @@ class ExportDialog(QDialog):
         layout.addWidget(self.status)
 
         buttons = QHBoxLayout()
+        buttons.setSpacing(BUTTON_SPACING)
         buttons.addStretch()
-        self.export_btn = QPushButton("Export")
+        self.export_btn = make_primary(QPushButton("Export"))
         self.export_btn.clicked.connect(self.start_export)
         close_btn = QPushButton("Close")
         close_btn.clicked.connect(self.reject)
-        buttons.addWidget(self.export_btn)
         buttons.addWidget(close_btn)
+        buttons.addWidget(self.export_btn)
         layout.addLayout(buttons)
 
         if not self.items:

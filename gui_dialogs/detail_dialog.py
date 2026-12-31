@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdi
 import reconstruction_runner as runner
 from detail_rebuild import load_regions, normalize_region, save_regions, write_region_overview
 from gui_dialogs.transect_dialog import _hillshade
-from gui_support import ZoomPanView
+from gui_support import BUTTON_SPACING, ZoomPanView, make_primary
 
 
 def _ortho_image(path, max_width=1200):
@@ -135,7 +135,7 @@ class DetailDialog(QDialog):
         self.dem_spin.setRange(2, 200)
         self.dem_spin.setSuffix(" cm")
         row.addWidget(self.dem_spin)
-        row.addWidget(QLabel("Orthomosaic:"))
+        row.addWidget(QLabel("Ortho:"))
         self.ortho_spin = QSpinBox()
         self.ortho_spin.setRange(2, 200)
         self.ortho_spin.setSuffix(" cm")
@@ -146,7 +146,6 @@ class DetailDialog(QDialog):
         row.addWidget(self.name_edit)
         remove = QPushButton("Remove selected")
         remove.clicked.connect(self.remove_selected)
-        row.addWidget(remove)
         layout.addLayout(row)
 
         body = QHBoxLayout()
@@ -155,16 +154,21 @@ class DetailDialog(QDialog):
         body.addWidget(self.canvas, 1)
         self.list = QListWidget()
         self.list.setMinimumWidth(220)
-        body.addWidget(self.list)
+        side = QVBoxLayout()
+        side.setSpacing(BUTTON_SPACING)
+        side.addWidget(self.list, 1)
+        side.addWidget(remove)
+        body.addLayout(side)
         layout.addLayout(body, 1)
 
         buttons = QHBoxLayout()
+        buttons.setSpacing(BUTTON_SPACING)
         buttons.addStretch()
         cancel = QPushButton("Cancel")
         cancel.clicked.connect(self.reject)
         save = QPushButton("Save areas")
         save.clicked.connect(self.save_only)
-        rebuild = QPushButton("Rebuild highlighted areas")
+        rebuild = make_primary(QPushButton("Rebuild highlighted areas"))
         rebuild.clicked.connect(self.save_and_rebuild)
         rebuild.setDefault(True)
         buttons.addWidget(cancel)

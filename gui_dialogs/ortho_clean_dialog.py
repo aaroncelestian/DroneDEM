@@ -6,29 +6,31 @@ from __future__ import annotations
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QLabel,
                                QSpinBox, QVBoxLayout)
 
+from gui_support import make_primary
+
 
 class OrthoCleanDialog(QDialog):
     """Options for evening out photo seams and filling gaps."""
 
     def __init__(self, parent=None, has_photos=True):
         super().__init__(parent)
-        self.setWindowTitle("Clean up orthomosaic")
+        self.setWindowTitle("Clean up ortho")
         self.setMinimumWidth(460)
         layout = QVBoxLayout(self)
         intro = QLabel(
-            "Make a cleaned copy of the orthomosaic that looks like one continuous image. "
-            "The original orthomosaic is kept.")
+            "Make a cleaned copy of the ortho that looks like one continuous image. "
+            "The original ortho is kept.")
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
-        self.balance = QCheckBox("Even out brightness and colour between photos")
+        self.balance = QCheckBox("Even out brightness and colour between images")
         self.balance.setChecked(True)
         layout.addWidget(self.balance)
         note = QLabel(
-            "Overlapping photos are compared to remove exposure changes, lens shading and "
+            "Overlapping images are compared to remove exposure changes, lens shading and "
             "the sun's bright spot." if has_photos else
-            "The original photos are missing from this run, so brightness is evened out "
-            "from the orthomosaic alone.")
+            "The original images are missing from this run, so brightness is evened out "
+            "from the ortho alone.")
         note.setWordWrap(True)
         note.setContentsMargins(22, 0, 0, 0)
         layout.addWidget(note)
@@ -46,7 +48,7 @@ class OrthoCleanDialog(QDialog):
         self.fill.setChecked(True)
         layout.addWidget(self.fill)
         note = QLabel(
-            "Gaps are filled from the photos wherever a photo saw that ground. "
+            "Gaps are filled from the images wherever an image saw that ground. "
             "Any remaining gap is filled with texture borrowed from its surroundings.")
         note.setWordWrap(True)
         note.setContentsMargins(22, 0, 0, 0)
@@ -66,6 +68,7 @@ class OrthoCleanDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         self.ok = buttons.button(QDialogButtonBox.Ok)
         self.ok.setText("Clean up")
+        make_primary(buttons.button(QDialogButtonBox.Ok))
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
