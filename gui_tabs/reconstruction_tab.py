@@ -8,16 +8,216 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QFont
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QGridLayout,
-                               QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-                               QListWidget, QMessageBox, QProgressBar, QPushButton, QSpinBox,
-                               QTextEdit, QVBoxLayout, QWidget)
+from PySide6.QtCore import QPointF, QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import (QColor, QDesktopServices, QFont, QPainter, QPen, QTextBlockFormat,
+                           QTextCursor)
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox,
+                               QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog,
+                               QLabel, QLineEdit, QListView, QListWidget, QMessageBox,
+                               QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
+                               QTextEdit, QToolButton, QVBoxLayout, QWidget)
 
 sys.path.append(str(Path(__file__).parent.parent))
 import reconstruction_runner as runner
 from gui_support import KeepAwake, run_slug
+
+
+TAB_STYLE = """
+QLabel { color: #2b333b; background: transparent; }
+QLabel#sectionTitle { font-weight: 600; font-size: 14px; }
+QLabel#muted, QLabel#fieldLabel { color: #6b747d; }
+QLabel#fieldLabel { font-size: 12px; }
+QLabel#statusText { font-weight: 600; }
+QLabel#warning { color: #8a3b12; background: #fdf1e7; border: 1px solid #f0cfb4;
+                 border-radius: 6px; padding: 8px 12px; }
+QFrame#divider { background-color: #e3e6e9; border: none; }
+QFrame#runPanel { background: #f6f7f8; border: 1px solid #e3e6e9; border-radius: 8px; }
+QScrollArea#buildForm, QWidget#buildFormBody { background: transparent; border: none; }
+
+QLineEdit, QAbstractSpinBox, QComboBox {
+    border: 1px solid #c9ced3; border-radius: 5px; padding: 0 9px; min-height: 28px;
+    background: white; color: #2b333b;
+    selection-background-color: #2f6fb3; selection-color: white;
+}
+QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus { border-color: #2f6fb3; }
+QLineEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled {
+    background: #f4f5f6; color: #a0a6ac; border-color: #e0e3e6;
+}
+QComboBox { padding-right: 28px; combobox-popup: 0; }
+QComboBox::drop-down { border: none; width: 28px; }
+QComboBox::down-arrow { image: none; width: 0; height: 0; }
+QComboBox QAbstractItemView {
+    background: white; color: #2b333b; border: 1px solid #c9ced3; outline: 0; padding: 4px;
+    selection-background-color: #e3edf8; selection-color: #2b333b;
+}
+QComboBox QAbstractItemView::item { min-height: 26px; padding-left: 6px; }
+QAbstractSpinBox { padding-right: 26px; }
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
+    subcontrol-origin: border; width: 24px; border: none; background: transparent;
+    margin-right: 2px;
+}
+QAbstractSpinBox::up-button { subcontrol-position: top right; margin-top: 2px; }
+QAbstractSpinBox::down-button { subcontrol-position: bottom right; margin-bottom: 2px; }
+QAbstractSpinBox::up-arrow, QAbstractSpinBox::down-arrow { image: none; width: 0; height: 0; }
+
+QPushButton {
+    background: #f4f5f6; color: #2b333b; border: 1px solid #c9ced3; border-radius: 5px;
+    padding: 0 14px; min-height: 28px;
+}
+QPushButton:hover { background: #e9ecef; }
+QPushButton:pressed { background: #dde1e5; }
+QPushButton:disabled { color: #a0a6ac; border-color: #e0e3e6; }
+QFrame#runPanel QPushButton { background: white; }
+QFrame#runPanel QPushButton:hover { background: #e9ecef; }
+QFrame#runPanel QPushButton#primaryButton {
+    background: #2f6fb3; color: white; border: none; font-weight: 600; min-height: 38px;
+}
+QFrame#runPanel QPushButton#primaryButton:hover { background: #285f9a; }
+QToolButton#flatToggle { border: none; background: transparent; color: #2b333b;
+                         padding: 3px 0; font-size: 13px; }
+QToolButton#flatToggle:hover { color: #2f6fb3; }
+
+QListWidget#stepList { background: transparent; border: none; outline: 0; }
+QListWidget#stepList::item { padding: 3px 0; }
+QTextEdit#checkView { background: white; color: #2b333b; border: 1px solid #e0e3e6;
+                      border-radius: 6px; padding: 6px; }
+QFrame#runPanel QProgressBar { background: #e3e6e9; border: none; border-radius: 4px;
+                               min-height: 8px; max-height: 8px; }
+QFrame#runPanel QProgressBar::chunk { background: #2f6fb3; border-radius: 4px; }
+"""
+
+STEP_COLORS = {"✓": "#2e7d4f", "►": "#2f6fb3", "○": "#6b747d"}
+LABEL_WIDTH = 150
+
+
+def _label(text="", name="muted", wrap=False):
+    label = QLabel(text)
+    label.setObjectName(name)
+    label.setWordWrap(wrap)
+    return label
+
+
+def _divider():
+    line = QFrame()
+    line.setObjectName("divider")
+    line.setFixedHeight(1)
+    return line
+
+
+def _form(parent=None):
+    grid = QGridLayout(parent) if parent is not None else QGridLayout()
+    grid.setContentsMargins(0, 0, 0, 0)
+    grid.setHorizontalSpacing(10)
+    grid.setVerticalSpacing(10)
+    grid.setColumnMinimumWidth(0, LABEL_WIDTH)
+    grid.setColumnStretch(1, 1)
+    return grid
+
+
+def _row(grid, text, widget, beside=None, short=False):
+    """Add a labelled row to a form and return its label."""
+    row = grid.rowCount() if grid.count() else 0
+    label = QLabel(text)
+    label.setBuddy(widget)
+    label.setToolTip(widget.toolTip())
+    grid.addWidget(label, row, 0)
+    if short:
+        grid.addWidget(widget, row, 1, 1, 2, Qt.AlignLeft)
+    elif beside is None:
+        grid.addWidget(widget, row, 1, 1, 2)
+    else:
+        grid.addWidget(widget, row, 1)
+        grid.addWidget(beside, row, 2)
+    return label
+
+
+class _Toggle(QToolButton):
+    """A flat button that shows or hides a group of controls."""
+
+    def __init__(self, text):
+        super().__init__()
+        self.setObjectName("flatToggle")
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self._label = text
+        self._refresh()
+        self.toggled.connect(self._refresh)
+
+    def _refresh(self, *_):
+        self.setText(f"{'▾' if self.isChecked() else '▸'}  {self._label}")
+
+
+def _disclosure(text, tip):
+    """A toggle with a one-line summary, and the panel it opens."""
+    toggle = _Toggle(text)
+    toggle.setToolTip(tip)
+    summary = _label()
+    summary.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+    head = QHBoxLayout()
+    head.setSpacing(12)
+    head.addWidget(toggle)
+    head.addWidget(summary, 1)
+    head.addStretch(0)
+    panel = QWidget()
+    panel.hide()
+    toggle.toggled.connect(panel.setVisible)
+    toggle.toggled.connect(summary.setHidden)
+    return head, toggle, summary, panel
+
+
+def _chevron(painter, widget, x, y, size, up=False):
+    color = QColor("#5b646d" if widget.isEnabled() else "#b8bec4")
+    pen = QPen(color, 1.5)
+    pen.setCapStyle(Qt.RoundCap)
+    pen.setJoinStyle(Qt.RoundJoin)
+    painter.setPen(pen)
+    rise = size / 2 * (-1 if up else 1)
+    painter.drawPolyline([QPointF(x - size, y - rise), QPointF(x, y + rise),
+                          QPointF(x + size, y - rise)])
+
+
+class _ScrollSafe:
+    """Let the wheel scroll the form unless this field has focus."""
+
+    def wheelEvent(self, event):
+        if self.hasFocus():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
+
+
+class _Combo(_ScrollSafe, QComboBox):
+    def __init__(self):
+        super().__init__()
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setView(QListView())
+        self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(12)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        _chevron(painter, self, self.width() - 15, self.height() / 2, 4)
+
+
+class _Steppers(_ScrollSafe):
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        x, middle = self.width() - 14, self.height() / 2
+        _chevron(painter, self, x, middle - 5, 3, up=True)
+        _chevron(painter, self, x, middle + 5, 3)
+
+
+class _Spin(_Steppers, QSpinBox):
+    pass
+
+
+class _DoubleSpin(_Steppers, QDoubleSpinBox):
+    pass
 
 
 class ReconstructionWorker(QThread):
@@ -95,11 +295,13 @@ class ReconstructionTab(QWidget):
              ("Test block near the survey centre", "test")]
     STEPS = ("Preparing photos", "Camera positions", "Point cloud", "Elevation models",
              "Gap filling", "Orthomosaic", "Checking results", "Maps")
+    STEP_HEIGHT = 24
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.main_window = parent
         self.worker = None
+        self.shown_folder = None
         self.started_at = None
         self.init_ui()
         self.apply_app_defaults()
@@ -110,86 +312,171 @@ class ReconstructionTab(QWidget):
         self.clock.timeout.connect(self.update_elapsed)
 
     def init_ui(self):
-        layout = QVBoxLayout(self)
+        # Styling sits on an inner widget so dialogs opened from this tab keep their own look.
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        page = QWidget()
+        page.setStyleSheet(TAB_STYLE)
+        outer.addWidget(page)
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(24, 20, 24, 20)
+        page.setMaximumWidth(1180)
+        layout.setSpacing(16)
 
+        heading = QVBoxLayout()
+        heading.setSpacing(4)
         header = QLabel("Build the map")
         header.setFont(QFont("Arial", 16, QFont.Bold))
-        layout.addWidget(header)
-        description = QLabel(
-            "Turn the survey photos into a surface model, a bare-ground model and an "
-            "orthomosaic. Start with a test block if you want a short check, then build "
-            "the full survey. Finished steps are reused if you stop and start again.")
-        description.setWordWrap(True)
-        layout.addWidget(description)
+        heading.addWidget(header)
+        heading.addWidget(_label(
+            "Turn the survey photos into a surface model, a bare-ground model and an orthomosaic.",
+            wrap=True))
+        layout.addLayout(heading)
 
-        self.engine_label = QLabel()
-        self.engine_label.setWordWrap(True)
+        self.engine_label = _label(name="warning", wrap=True)
+        self.engine_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.engine_label.hide()
         layout.addWidget(self.engine_label)
 
-        inputs = QGroupBox("Input and Output")
-        grid = QGridLayout(inputs)
+        columns = QHBoxLayout()
+        columns.setSpacing(24)
+        layout.addLayout(columns, 1)
+
+        scroll = QScrollArea()
+        scroll.setObjectName("buildForm")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        body = QWidget()
+        body.setObjectName("buildFormBody")
+        scroll.setWidget(body)
+        scroll.viewport().setAutoFillBackground(False)
+        body.setAutoFillBackground(False)
+        self.form_scroll = scroll
+        columns.addWidget(scroll, 3)
+
+        left = QVBoxLayout(body)
+        left.setContentsMargins(0, 0, 8, 0)
+        left.setSpacing(12)
+
+        self._build_run_fields(left)
+        left.addSpacing(6)
+        left.addWidget(_divider())
+        left.addSpacing(6)
+        self._build_settings(left)
+        left.addSpacing(6)
+        left.addWidget(_divider())
+        left.addSpacing(6)
+        self._build_camera(left)
+        left.addStretch(1)
+
+        columns.addWidget(self._build_run_panel(), 2)
+        self.reload_cameras()
+        self.update_summaries()
+
+    def _build_run_fields(self, left):
+        left.addWidget(_label("Run", "sectionTitle"))
+        grid = _form()
         self.metadata_edit = QLineEdit()
         self.metadata_edit.setPlaceholderText("CSV from the Photos tab")
+        self.metadata_edit.textChanged.connect(self.metadata_edit.setToolTip)
         self.runs_edit = QLineEdit(str(runner.RUNS_DIR))
-        self.name_edit = QLineEdit("survey")
-        for row, (label, edit, browse) in enumerate([
-                ("Metadata CSV:", self.metadata_edit, self.browse_metadata),
-                ("Runs folder:", self.runs_edit, self.browse_runs)]):
-            grid.addWidget(QLabel(label), row, 0)
-            grid.addWidget(edit, row, 1)
-            button = QPushButton("Browse...")
-            button.clicked.connect(browse)
-            grid.addWidget(button, row, 2)
-        grid.addWidget(QLabel("Run name:"), 2, 0)
-        grid.addWidget(self.name_edit, 2, 1)
         self.runs_edit.setToolTip("Keep this outside Dropbox; runs can take many GB")
+        self.name_edit = QLineEdit("survey")
+        self.name_edit.setToolTip("Name of the folder this run is saved in.")
+        for text, edit, browse in [("Metadata CSV", self.metadata_edit, self.browse_metadata),
+                                   ("Run name", self.name_edit, None),
+                                   ("Runs folder", self.runs_edit, self.browse_runs)]:
+            button = None
+            if browse:
+                button = QPushButton("Browse...")
+                button.clicked.connect(browse)
+            _row(grid, text, edit, button)
         self.runs_edit.textChanged.connect(self.refresh_existing)
         self.name_edit.textChanged.connect(self.refresh_existing)
-        layout.addWidget(inputs)
+        left.addLayout(grid)
 
-        settings = QGroupBox("Settings")
-        grid = QGridLayout(settings)
-        self.area_combo = QComboBox()
+    def _build_settings(self, left):
+        left.addWidget(_label("Settings", "sectionTitle"))
+        grid = _form()
+        self.area_combo = _Combo()
         for text, key in self.AREAS:
             self.area_combo.addItem(text, key)
-        self.quality_combo = QComboBox()
+        self.area_combo.setToolTip(
+            "Start with a test block if you want a short check, then build the full survey.")
+        self.quality_combo = _Combo()
         for key, info in runner.QUALITY_INFO.items():
             self.quality_combo.addItem(info["label"], key)
         self.quality_combo.setCurrentIndex(
             self.quality_combo.findData(runner.DEFAULT_OPTIONS["quality"]))
-        self.quality_combo.currentIndexChanged.connect(self.apply_quality)
         self.quality_combo.setToolTip(
             "Low, medium and high scale the photos down before matching. "
             "Ultra uses the full photographs.")
-        self.dem_spin = self._spin(2, 200, runner.DEFAULT_OPTIONS["dem_cm"])
-        self.ortho_spin = self._spin(2, 200, runner.DEFAULT_OPTIONS["ortho_cm"])
-        self.min_height_spin = self._spin(0, 400, 5)
-        self.test_size_spin = self._spin(20, 2000, 155)
-        self.test_size_spin.setSuffix(" m")
+        self.dem_spin = self._spin(2, 200, runner.DEFAULT_OPTIONS["dem_cm"], " cm")
+        self.dem_spin.setToolTip("Ground size of one elevation cell.")
+        self.ortho_spin = self._spin(2, 200, runner.DEFAULT_OPTIONS["ortho_cm"], " cm")
+        self.ortho_spin.setToolTip("Ground size of one orthomosaic pixel.")
+        self.min_height_spin = self._spin(0, 400, 5, " m")
+        self.min_height_spin.setToolTip(
+            "Skip photos taken at or below this height above the take-off point.")
+        self.test_size_spin = self._spin(20, 2000, 155, " m")
+        self.test_size_spin.setToolTip("Distance from the survey centre to each edge of the test block.")
         self.test_size_spin.setEnabled(False)
-        self.area_combo.currentIndexChanged.connect(self.update_test_size)
-        self.nadir_check = QCheckBox("Use only downward-looking photos when gimbal pitch is known")
+        self.nadir_check = QCheckBox("Use only downward-looking photos")
         self.nadir_check.setChecked(True)
-        fields = [("Photos:", self.area_combo), ("Point cloud quality:", self.quality_combo),
-                  ("DEM resolution (cm):", self.dem_spin),
-                  ("Orthomosaic resolution (cm):", self.ortho_spin),
-                  ("Minimum height (m):", self.min_height_spin),
-                  ("Test block half-width:", self.test_size_spin)]
-        for index, (label, widget) in enumerate(fields):
-            grid.addWidget(QLabel(label), index // 2, (index % 2) * 2)
-            grid.addWidget(widget, index // 2, (index % 2) * 2 + 1)
-        grid.addWidget(self.nadir_check, 3, 0, 1, 4)
-        layout.addWidget(settings)
+        self.nadir_check.setAttribute(Qt.WA_LayoutUsesWidgetRect)
+        self.nadir_check.setToolTip(
+            "Skip angled photos. This applies only when the gimbal pitch is known.")
 
-        camera = QGroupBox("Camera")
-        grid = QGridLayout(camera)
-        self.camera_combo = QComboBox()
+        _row(grid, "Photos", self.area_combo)
+        self.test_size_note = _label()
+        self.test_size_row = QWidget()
+        size_row = QHBoxLayout(self.test_size_row)
+        size_row.setContentsMargins(0, 0, 0, 0)
+        size_row.setSpacing(10)
+        size_row.addWidget(self.test_size_spin)
+        size_row.addWidget(self.test_size_note, 1)
+        self.test_size_row.setToolTip(self.test_size_spin.toolTip())
+        self.test_size_label = _row(grid, "Block half-width", self.test_size_row)
+        self.test_size_label.setBuddy(self.test_size_spin)
+        self.quality_label = _row(grid, "Point cloud quality", self.quality_combo)
+        _row(grid, "DEM resolution", self.dem_spin, short=True)
+        _row(grid, "Orthomosaic resolution", self.ortho_spin, short=True)
+        left.addLayout(grid)
+
+        head, self.filter_toggle, self.filter_summary, panel = _disclosure(
+            "Photo filters", "Choose which photos are left out of the build.")
+        left.addLayout(head)
+        grid = _form(panel)
+        _row(grid, "Minimum height", self.min_height_spin, short=True)
+        grid.addWidget(self.nadir_check, 1, 1, 1, 2)
+        left.addWidget(panel)
+
+        self.quality_combo.currentIndexChanged.connect(self.apply_quality)
+        self.area_combo.currentIndexChanged.connect(self.update_test_size)
+        self.test_size_spin.valueChanged.connect(self.update_test_size)
+        self.min_height_spin.valueChanged.connect(self.update_summaries)
+        self.nadir_check.toggled.connect(self.update_summaries)
+        self.update_test_size()
+
+    def _build_camera(self, left):
+        left.addWidget(_label("Camera", "sectionTitle"))
+        camera_help = QPushButton("Help")
+        camera_help.setToolTip("Explain the camera settings.")
+        camera_help.clicked.connect(self.show_camera_help)
+
+        self.camera_combo = _Combo()
         self.camera_combo.currentTextChanged.connect(self.apply_camera_preset)
+        self.camera_combo.activated.connect(self.open_custom_lens)
         self.camera_combo.setToolTip(
             "Saved lens. Mini 4 Pro uses the calibrated lens. Estimate from photos lets COLMAP solve it.")
-        self.sensor_spin = self._dspin(1.0, 70.0, 9.7, 2)
+        grid = _form()
+        _row(grid, "Preset", self.camera_combo, camera_help)
+        left.addLayout(grid)
+
+        self.sensor_spin = self._dspin(1.0, 70.0, 9.7, 2, " mm")
         self.sensor_spin.setToolTip("Physical sensor width in millimetres.")
-        self.focal_spin = self._dspin(0.1, 400.0, 6.72, 2)
+        self.focal_spin = self._dspin(0.1, 400.0, 6.72, 2, " mm")
         self.focal_spin.setToolTip("Lens focal length in millimetres.")
         self.detected_camera = None
         self.k1_spin = self._dspin(-2.0, 2.0, 0.0, 4)
@@ -202,85 +489,175 @@ class ReconstructionTab(QWidget):
         self.p2_spin.setToolTip("The other tangential distortion term. Leave at 0 unless calibrated.")
         self.hold_camera = QCheckBox("Keep these camera values fixed while solving")
         self.hold_camera.setChecked(True)
+        self.hold_camera.setAttribute(Qt.WA_LayoutUsesWidgetRect)
         self.hold_camera.setToolTip(
             "On flat ground, letting the solver change focal length or distortion can dome the surface.")
         save_camera = QPushButton("Save camera...")
         save_camera.setToolTip("Store these camera numbers under a new name.")
         save_camera.clicked.connect(self.save_camera)
-        camera_help = QPushButton("Help")
-        camera_help.setToolTip("Explain the camera settings.")
-        camera_help.clicked.connect(self.show_camera_help)
-        fields = [("Camera:", self.camera_combo),
-                  ("Sensor width (mm):", self.sensor_spin),
-                  ("Focal length (mm):", self.focal_spin),
-                  ("k1:", self.k1_spin), ("k2:", self.k2_spin),
-                  ("p1:", self.p1_spin), ("p2:", self.p2_spin)]
-        for index, (label, widget) in enumerate(fields):
-            grid.addWidget(QLabel(label), index // 2, (index % 2) * 2)
-            grid.addWidget(widget, index // 2, (index % 2) * 2 + 1)
-        grid.addWidget(self.hold_camera, 4, 0, 1, 2)
-        grid.addWidget(camera_help, 4, 2)
-        grid.addWidget(save_camera, 4, 3)
-        layout.addWidget(camera)
-        self.reload_cameras()
 
-        controls = QHBoxLayout()
+        head, self.lens_toggle, self.lens_summary, panel = _disclosure(
+            "Lens settings", "Focal length, sensor width and lens distortion.")
+        left.addLayout(head)
+        lens = QVBoxLayout(panel)
+        lens.setContentsMargins(0, 0, 0, 0)
+        lens.setSpacing(12)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(10)
+        fields = [("Focal length", self.focal_spin), ("Sensor width", self.sensor_spin),
+                  ("k1 (radial)", self.k1_spin), ("k2 (radial)", self.k2_spin),
+                  ("p1 (tangential)", self.p1_spin), ("p2 (tangential)", self.p2_spin)]
+        for index, (text, widget) in enumerate(fields):
+            cell = QVBoxLayout()
+            cell.setSpacing(4)
+            caption = _label(text, "fieldLabel")
+            caption.setBuddy(widget)
+            caption.setToolTip(widget.toolTip())
+            cell.addWidget(caption)
+            cell.addWidget(widget)
+            grid.addLayout(cell, index // 2, index % 2)
+            widget.valueChanged.connect(self.update_summaries)
+        lens.addLayout(grid)
+        self.hold_camera.toggled.connect(self.update_summaries)
+        lens.addWidget(self.hold_camera)
+        lens.addWidget(save_camera, 0, Qt.AlignLeft)
+        self.save_camera_btn = save_camera
+        left.addWidget(panel)
+
+    def _build_run_panel(self):
+        panel = QFrame()
+        panel.setObjectName("runPanel")
+        panel.setMinimumWidth(290)
+        panel.setMaximumWidth(420)
+        side = QVBoxLayout(panel)
+        side.setContentsMargins(18, 18, 18, 18)
+        side.setSpacing(10)
+
         self.start_btn = QPushButton("Build DEM and Orthomosaic")
+        self.start_btn.setObjectName("primaryButton")
         self.start_btn.clicked.connect(self.start_processing)
+        side.addWidget(self.start_btn)
+        self.resume_note = _label("Finished steps are reused if you stop and start again.",
+                                  "fieldLabel", wrap=True)
+        self.resume_note.setAlignment(Qt.AlignCenter)
+        side.addWidget(self.resume_note)
+        side.addSpacing(6)
+
+        self.status_label = _label("Ready", "statusText", wrap=True)
+        self.status_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        side.addWidget(self.status_label)
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setTextVisible(False)
+        self.progress_bar.setVisible(False)
+        side.addWidget(self.progress_bar)
+        self.progress_row = QWidget()
+        progress_row = QHBoxLayout(self.progress_row)
+        progress_row.setContentsMargins(0, 0, 0, 0)
+        self.elapsed_label = _label()
+        progress_row.addWidget(self.elapsed_label, 1)
         self.stop_btn = QPushButton("Cancel")
         self.stop_btn.clicked.connect(self.stop_processing)
         self.stop_btn.setEnabled(False)
+        self.stop_btn.hide()
+        progress_row.addWidget(self.stop_btn)
+        self.progress_row.hide()
+        side.addWidget(self.progress_row)
+
+        self.step_list = QListWidget()
+        self.step_list.setObjectName("stepList")
+        self.step_list.setFocusPolicy(Qt.NoFocus)
+        self.step_list.setSelectionMode(QAbstractItemView.NoSelection)
+        self.step_list.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.step_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        for _ in self.STEPS:
+            self.step_list.addItem("")
+        self.reset_steps()
+        self.step_list.setFixedHeight(len(self.STEPS) * self.STEP_HEIGHT + 4)
+        side.addWidget(self.step_list)
+
+        side.addWidget(_divider())
+        side.addWidget(_label("Check results", "sectionTitle"))
+        self.check_hint = _label("Check results appear here after a run.", wrap=True)
+        side.addWidget(self.check_hint)
+        self.check_view = QTextEdit()
+        self.check_view.setObjectName("checkView")
+        self.check_view.setReadOnly(True)
+        self.check_view.setMinimumHeight(60)
+        self.check_view.hide()
+        side.addWidget(self.check_view, 100)
+        side.addStretch(1)
+
+        controls = QHBoxLayout()
+        controls.setSpacing(8)
         self.view_btn = QPushButton("Open Run Folder")
         self.view_btn.clicked.connect(self.view_results)
         self.maps_btn = QPushButton("Open Maps")
         self.maps_btn.clicked.connect(self.open_maps)
-        for button in (self.start_btn, self.stop_btn, self.view_btn, self.maps_btn):
-            button.setMinimumHeight(40)
-            controls.addWidget(button)
-        controls.addStretch()
-        layout.addLayout(controls)
-
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setVisible(False)
-        self.progress_bar.setFormat("%p%")
-        layout.addWidget(self.progress_bar)
-        progress_row = QHBoxLayout()
-        self.status_label = QLabel("Ready")
-        self.status_label.setWordWrap(True)
-        self.status_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        progress_row.addWidget(self.status_label, 1)
-        self.elapsed_label = QLabel("")
-        progress_row.addWidget(self.elapsed_label)
-        layout.addLayout(progress_row)
-
-        self.step_list = QListWidget()
-        self.step_list.setMaximumHeight(150)
-        for step in self.STEPS:
-            self.step_list.addItem(f"○  {step}")
-        layout.addWidget(self.step_list)
-
-        self.check_view = QTextEdit()
-        self.check_view.setReadOnly(True)
-        self.check_view.setPlaceholderText("Check results appear here after a run.")
-        self.check_view.setMaximumHeight(160)
-        layout.addWidget(self.check_view)
-        layout.addStretch()
+        controls.addWidget(self.view_btn, 1)
+        controls.addWidget(self.maps_btn, 1)
+        side.addLayout(controls)
+        return panel
 
     @staticmethod
-    def _spin(low, high, value):
-        spin = QSpinBox()
-        spin.setRange(low, high)
-        spin.setValue(value)
+    def _setup_spin(spin, suffix):
+        spin.setSuffix(suffix)
+        spin.setFocusPolicy(Qt.StrongFocus)
+        if isinstance(spin, _Spin):
+            spin.setFixedWidth(130)
         return spin
 
-    @staticmethod
-    def _dspin(low, high, value, decimals):
-        spin = QDoubleSpinBox()
+    @classmethod
+    def _spin(cls, low, high, value, suffix=""):
+        spin = _Spin()
+        spin.setRange(low, high)
+        spin.setValue(value)
+        return cls._setup_spin(spin, suffix)
+
+    @classmethod
+    def _dspin(cls, low, high, value, decimals, suffix=""):
+        spin = _DoubleSpin()
         spin.setRange(low, high)
         spin.setDecimals(decimals)
         spin.setSingleStep(0.01 if decimals > 2 else 0.1)
         spin.setValue(value)
-        return spin
+        return cls._setup_spin(spin, suffix)
+
+    def update_summaries(self, *_):
+        height = self.min_height_spin.value()
+        parts = [f"Above {height} m" if height else "All heights",
+                 "downward-looking only" if self.nadir_check.isChecked() else "all angles"]
+        self.filter_summary.setText(" · ".join(parts))
+        if self.camera_combo.currentText() == "Estimate from photos":
+            self.lens_summary.setText("Solved from the photos")
+        else:
+            hold = "fixed" if self.hold_camera.isChecked() else "adjustable"
+            self.lens_summary.setText(f"{self.focal_spin.value():.2f} mm lens · {hold}")
+
+    def open_custom_lens(self, *_):
+        if self.camera_combo.currentText() == "Custom":
+            self.lens_toggle.setChecked(True)
+            QTimer.singleShot(0, self, lambda: self.form_scroll.ensureWidgetVisible(self.save_camera_btn))
+
+    def show_checks(self, summary):
+        self.check_view.setPlainText(summary)
+        self.check_view.setVisible(bool(summary))
+        self.check_hint.setVisible(not summary)
+        # Space the lines apart so wrapped checks stay easy to tell apart.
+        cursor = self.check_view.textCursor()
+        cursor.select(QTextCursor.Document)
+        spacing = QTextBlockFormat()
+        spacing.setBottomMargin(5)
+        cursor.mergeBlockFormat(spacing)
+
+    def set_step(self, index, mark):
+        item = self.step_list.item(index)
+        item.setText(f"{mark}  {self.STEPS[index]}")
+        item.setForeground(QColor(STEP_COLORS[mark]))
+        item.setSizeHint(QSize(0, self.STEP_HEIGHT))
+        font = QFont(self.step_list.font())
+        font.setBold(mark == "►")
+        item.setFont(font)
 
     def reload_cameras(self):
         current = self.camera_combo.currentText()
@@ -301,6 +678,7 @@ class ReconstructionTab(QWidget):
                        self.p1_spin, self.p2_spin, self.hold_camera):
             widget.setEnabled(custom)
         if name == "Estimate from photos":
+            self.update_summaries()
             return
         if camera.get("sensor_width_mm"):
             self.sensor_spin.setValue(float(camera["sensor_width_mm"]))
@@ -311,10 +689,12 @@ class ReconstructionTab(QWidget):
             if key in camera:
                 widget.setValue(float(camera[key]))
         self.hold_camera.setChecked(camera.get("mode", "fixed") != "refine")
+        self.update_summaries()
 
     def current_camera(self):
         name = self.camera_combo.currentText()
         if name == "Estimate from photos":
+            self.update_summaries()
             return {"name": name, "mode": "estimate"}
         preset = runner.load_user_cameras().get(name, {})
         camera = {
@@ -373,10 +753,17 @@ class ReconstructionTab(QWidget):
         suggested = runner.suggested_resolution(quality)
         self.dem_spin.setValue(suggested["dem_cm"])
         self.ortho_spin.setValue(suggested["ortho_cm"])
-        self.quality_combo.setToolTip(runner.QUALITY_INFO[quality]["detail"])
+        detail = runner.QUALITY_INFO[quality]["detail"]
+        self.quality_combo.setToolTip(detail)
+        self.quality_label.setToolTip(detail)
 
     def update_test_size(self, *_):
-        self.test_size_spin.setEnabled(self.area_combo.currentData() == "test")
+        testing = self.area_combo.currentData() == "test"
+        self.test_size_spin.setEnabled(testing)
+        self.test_size_row.setVisible(testing)
+        self.test_size_label.setVisible(testing)
+        width = 2 * self.test_size_spin.value()
+        self.test_size_note.setText(f"{width} × {width} m block")
 
     def detect_camera(self):
         csv_path = Path(self.metadata_edit.text().strip())
@@ -397,6 +784,7 @@ class ReconstructionTab(QWidget):
             if detected.get("focal_length_mm"):
                 self.focal_spin.setValue(float(detected["focal_length_mm"]))
             self.hold_camera.setChecked(True)
+            self.open_custom_lens()
         self.log_message.emit(f"Camera from photos: {detected['name']}")
 
     def load_project_settings(self):
@@ -439,18 +827,31 @@ class ReconstructionTab(QWidget):
         try:
             runner.engine_status()
             self.engine_label.setText("COLMAP and OpenMVS are ready.")
+            self.engine_label.hide()
         except runner.ReconstructionError as error:
             self.engine_label.setText(str(error))
+            self.engine_label.show()
 
     def refresh_existing(self, *_):
         folder = self.project_folder()
-        self.view_btn.setEnabled(folder.is_dir())
-        self.maps_btn.setEnabled(folder.is_dir())
+        self.set_results_available(folder.is_dir())
+        if self.worker and self.worker.isRunning():
+            return
+        if folder != self.shown_folder:
+            self.shown_folder = folder
+            self.show_checks("")
+            self.status_label.setText("Ready")
+            self.elapsed_label.clear()
+            self.progress_row.hide()
+            self.started_at = None
+            self.reset_steps()
+        if folder.is_dir():
+            self.mark_steps("")
         check = folder / "check.json"
-        if check.exists() and not (self.worker and self.worker.isRunning()):
+        if check.exists():
             try:
                 result = json.loads(check.read_text())
-                self.check_view.setPlainText(runner.check_summary(result))
+                self.show_checks(runner.check_summary(result))
                 self.status_label.setText(f"Loaded existing run: {folder.name}")
             except (OSError, json.JSONDecodeError, KeyError):
                 pass
@@ -499,6 +900,9 @@ class ReconstructionTab(QWidget):
     def _set_running(self, running):
         self.start_btn.setEnabled(not running)
         self.stop_btn.setEnabled(running)
+        self.stop_btn.setVisible(running)
+        self.progress_row.show()
+        self.resume_note.setVisible(not running)
         self.area_combo.setEnabled(not running)
         self.quality_combo.setEnabled(not running)
         self.runs_edit.setEnabled(not running)
@@ -511,14 +915,20 @@ class ReconstructionTab(QWidget):
             self.elapsed_label.setText("Elapsed 0:00")
             self.clock.start()
             self.reset_steps()
+            self.show_checks("")
+            self.shown_folder = self.project_folder()
         else:
             self.clock.stop()
-        self.view_btn.setEnabled(self.project_folder().is_dir())
-        self.maps_btn.setEnabled(self.project_folder().is_dir())
+        self.set_results_available(self.project_folder().is_dir())
+
+    def set_results_available(self, available):
+        for button in (self.view_btn, self.maps_btn):
+            button.setEnabled(available)
+            button.setVisible(available)
 
     def reset_steps(self):
-        for index, step in enumerate(self.STEPS):
-            self.step_list.item(index).setText(f"○  {step}")
+        for index in range(len(self.STEPS)):
+            self.set_step(index, "○")
 
     def mark_steps(self, message):
         folder = self.project_folder()
@@ -560,7 +970,7 @@ class ReconstructionTab(QWidget):
                 mark = "►"
             else:
                 mark = "○"
-            self.step_list.item(index).setText(f"{mark}  {step}")
+            self.set_step(index, mark)
 
     def update_elapsed(self):
         if not self.started_at:
@@ -576,8 +986,7 @@ class ReconstructionTab(QWidget):
         self.progress_updated.emit(value, message)
 
     def on_products(self, project):
-        self.view_btn.setEnabled(True)
-        self.maps_btn.setEnabled(True)
+        self.set_results_available(True)
         self.mark_steps(self.status_label.text())
         self.products_updated.emit(project)
 
@@ -586,7 +995,7 @@ class ReconstructionTab(QWidget):
         self.progress_updated.emit(-1, "")
         summary = runner.check_summary(result)
         self.status_label.setText(summary.splitlines()[0])
-        self.check_view.setPlainText(summary)
+        self.show_checks(summary)
         self.log_message.emit(summary)
         self.mark_steps("Maps finished")
         if self.main_window and hasattr(self.main_window, "project_tab"):
