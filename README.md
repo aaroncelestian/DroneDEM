@@ -211,7 +211,10 @@ python reconstruction_runner.py lidar full --download
 - Choose **Manual** to fly through your own shots. Switching keeps those shots
 - In Manual, press **1** to move across the map, **2** for height, **3** for zoom or wide,
   **4** to look around, and **5** to bank. Drag the preview to move the camera. **Camera**
-  holds the exact values, and **Update shot** replaces the selected shot with them
+  holds the exact values
+- Click a shot in the list to edit it. Moving the camera or changing its values updates
+  that shot straight away. Double-click a value in the list to type it. The arrows above
+  the list reorder shots, and **Undo** takes back a change
 - Leave **Bank into turns** on to lean the camera into each turn, rolling smoothly in and out.
   Each manual shot can also hold its own **Bank** angle, positive to the right and negative
   to the left. The camera eases between those angles
@@ -219,7 +222,9 @@ python reconstruction_runner.py lidar full --download
 - The processing log is hidden on this tab. **Show log** in the status bar brings it back
 - The preview is drawn on the graphics card, so the camera stays live while you drag
 - The orthomosaic under the preview shows the 3D flight path, camera heights and headings while you place shots. Drag that map to rotate the overview, and drag the divider above it to resize it
-- In Manual, click **Add shot** for each camera position. Then click **Make movie**. The movie
+- In Manual, click **Add shot** to put a new shot after the selected one, then move the
+  camera to place it. A shot added between two others starts halfway between them.
+  Then click **Make movie**. The movie
   drapes the survey orthomosaic at its own resolution, about 10 cm on a typical
   filled run
 - Leave **Also export DEM movie** on to write a matching DEM fly-through

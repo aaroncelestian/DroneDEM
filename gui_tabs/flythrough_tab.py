@@ -4,17 +4,19 @@
 from __future__ import annotations
 
 import math
+import time
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QElapsedTimer, QPointF, Qt, QMutex, QThread, QTimer, QUrl, QWaitCondition, Signal
-from PySide6.QtGui import (QColor, QDesktopServices, QFont, QImage, QPainter, QPen,
-                           QPixmap, QPolygonF)
-from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox,
+from PySide6.QtCore import QElapsedTimer, QEvent, QPointF, Qt, QMutex, QThread, QTimer, QUrl, QWaitCondition, Signal
+from PySide6.QtGui import (QColor, QDesktopServices, QImage, QKeySequence, QPainter, QPen,
+                           QPixmap, QPolygonF, QShortcut)
+from PySide6.QtWidgets import (QAbstractItemView, QAbstractSpinBox, QButtonGroup, QCheckBox, QComboBox,
                                QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QListWidget, QMenu,
+                               QHeaderView, QLabel, QLineEdit, QMenu,
                                QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox,
-                               QSplitter, QToolButton, QVBoxLayout, QWidget)
+                               QSplitter, QStyledItemDelegate, QTableWidget, QTableWidgetItem,
+                               QToolButton, QVBoxLayout, QWidget)
 
 import reconstruction_runner as runner
 from flythrough_gl import TerrainGLView
@@ -624,6 +626,7 @@ QPushButton#playButton:hover { background: #e9ecef; }
 QPushButton#playButton:disabled { color: #a0a6ac; }
 QPushButton#playButton::menu-indicator { image: none; width: 0; }
 QSplitter::handle { background: #e3e6e9; }
+QToolButton#flatToggle:disabled { color: #b4b9be; }
 """
 
 
@@ -656,6 +659,99 @@ class _Toggle(QToolButton):
         self.setText(f"{'▾' if self.isChecked() else '▸'}  {text}")
 
 
+# key, label, low, high, suffix
+CAMERA_FIELDS = (
+    ("latitude", "Latitude", -90, 90, "°"),
+    ("longitude", "Longitude", -180, 180, "°"),
+    ("elevation", "Elevation", -500, 9000, " m"),
+    ("heading", "Heading", 0, 359.9, "°"),
+    ("pitch", "Pitch", 5, 85, "°"),
+    ("bank", "Bank (− left, + right)", -45, 45, "°"),
+    ("fov", "Zoom / wide", 20, 90, "°"),
+)
+FIELD_RANGE = {key: (low, high) for key, _, low, high, _ in CAMERA_FIELDS}
+# Shots are stored in survey metres and shown as latitude and longitude.
+POSITION_FIELDS = ("latitude", "longitude")
+SHOT_KEYS = ("easting", "northing", *(k for k in FIELD_RANGE if k not in POSITION_FIELDS))
+FIELD_DEFAULT = {"fov": 58.0, "bank": 0.0}
+TABLE_FIELDS = (("elevation", "Height"), ("heading", "Heading"), ("pitch", "Pitch"),
+                ("bank", "Bank"))
+
+
+def _value(shot, key):
+    return float(shot.get(key, FIELD_DEFAULT.get(key, 0.0)))
+
+
+class _Geo:
+    """Converts between survey coordinates and latitude/longitude."""
+
+    def __init__(self, crs):
+        from pyproj import Transformer
+        self.to_geo = Transformer.from_crs(crs, "EPSG:4326", always_xy=True)
+        self.to_map = Transformer.from_crs("EPSG:4326", crs, always_xy=True)
+
+    def latlon(self, easting, northing):
+        lon, lat = self.to_geo.transform(easting, northing)
+        return lat, lon
+
+    def eastnorth(self, lat, lon):
+        return self.to_map.transform(lon, lat)
+
+
+def _between(a, b):
+    """A shot halfway between two others."""
+    shot = {key: (_value(a, key) + _value(b, key)) / 2 for key in SHOT_KEYS}
+    turn = (_value(b, "heading") - _value(a, "heading") + 180) % 360 - 180
+    shot["heading"] = (_value(a, "heading") + turn / 2) % 360
+    return shot
+
+
+class _Spin(QDoubleSpinBox):
+    """A number box that ignores the scroll wheel until it is clicked."""
+
+    def __init__(self, key, suffix=""):
+        super().__init__()
+        self.setRange(*FIELD_RANGE[key])
+        if key in POSITION_FIELDS:
+            self.setDecimals(6)
+            self.setSingleStep(0.00001)  # about a metre
+        else:
+            self.setDecimals(1)
+            self.setSingleStep(1.0)
+        self.setSuffix(suffix)
+        self.setWrapping(key == "heading")
+        self.setFocusPolicy(Qt.StrongFocus)
+
+    def wheelEvent(self, event):
+        if self.hasFocus():
+            super().wheelEvent(event)
+        else:
+            event.ignore()
+
+
+class _CellEditor(QStyledItemDelegate):
+    """Edits one value of a shot inside the shot table."""
+
+    def createEditor(self, parent, option, index):
+        editor = _Spin(TABLE_FIELDS[index.column()][0])
+        editor.setParent(parent)
+        editor.setFrame(False)
+        editor.setButtonSymbols(QAbstractSpinBox.NoButtons)
+        editor.setAlignment(Qt.AlignCenter)
+        return editor
+
+    def setEditorData(self, editor, index):
+        editor.setValue(float(index.data(Qt.UserRole)))
+        editor.selectAll()
+
+    def updateEditorGeometry(self, editor, option, index):
+        editor.setGeometry(option.rect)
+
+    def setModelData(self, editor, model, index):
+        editor.interpretText()
+        model.setData(index, editor.value(), Qt.EditRole)
+
+
 class FlythroughTab(QWidget):
     """Let the user place camera shots and render a fly-through."""
 
@@ -685,6 +781,17 @@ class FlythroughTab(QWidget):
         self._map_path = None
         self._features = []
         self._map_tick = 0
+        self._geo = None
+        self._position = (0.0, 0.0)
+        self._undo = []
+        self._redo = []
+        self._last_edit = 0.0
+        self._dragging = False
+        self._drag_saved = False
+        self.save_timer = QTimer(self)
+        self.save_timer.setSingleShot(True)
+        self.save_timer.setInterval(400)
+        self.save_timer.timeout.connect(self._save)
         self.play_clock = QElapsedTimer()
         self.play_timer = QTimer(self)
         self.play_timer.setInterval(33)
@@ -871,16 +978,51 @@ class FlythroughTab(QWidget):
         side_layout = manual_layout
 
         self.shots_title = _section("Shots")
-        side_layout.addWidget(self.shots_title)
-        self.shot_list = QListWidget()
-        self.shot_list.setMinimumHeight(90)
-        self.shot_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
-        self.shot_list.currentRowChanged.connect(self.goto_shot)
-        side_layout.addWidget(self.shot_list, 1)
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        header.addWidget(self.shots_title)
+        header.addStretch()
+        self.up_btn = self._flat("↑", "Move the selected shot earlier.", lambda: self.move_shot(-1))
+        self.down_btn = self._flat("↓", "Move the selected shot later.", lambda: self.move_shot(1))
+        self.undo_btn = self._flat("Undo", "Undo the last change to the shots.", self.undo)
+        for button in (self.up_btn, self.down_btn, self.undo_btn):
+            header.addWidget(button)
+        side_layout.addLayout(header)
+        for keys, action in ((QKeySequence.Undo, self.undo), (QKeySequence.Redo, self.redo)):
+            shortcut = QShortcut(QKeySequence(keys), self)
+            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(action)
+
+        self.shot_table = QTableWidget(0, len(TABLE_FIELDS))
+        self.shot_table.setHorizontalHeaderLabels([label for _, label in TABLE_FIELDS])
+        self.shot_table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.shot_table.horizontalHeader().setHighlightSections(False)
+        self.shot_table.horizontalHeader().setMinimumSectionSize(40)
+        self.shot_table.verticalHeader().setDefaultSectionSize(22)
+        self.shot_table.verticalHeader().setSectionResizeMode(QHeaderView.Fixed)
+        self.shot_table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.shot_table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.shot_table.setEditTriggers(QAbstractItemView.DoubleClicked
+                                        | QAbstractItemView.EditKeyPressed
+                                        | QAbstractItemView.AnyKeyPressed)
+        self.shot_table.setItemDelegate(_CellEditor(self.shot_table))
+        self.shot_table.setShowGrid(False)
+        self.shot_table.setAlternatingRowColors(True)
+        self.shot_table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.shot_table.setToolTip("Click a shot to edit it. Double-click a value to type a new one.")
+        self.shot_table.setMinimumHeight(100)
+        self.shot_table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        self.shot_table.currentCellChanged.connect(self._on_cell_changed)
+        self.shot_table.itemChanged.connect(self._on_item_changed)
+        side_layout.addWidget(self.shot_table, 1)
+        self.shot_hint = QLabel()
+        self.shot_hint.setObjectName("fieldLabel")
+        self.shot_hint.setWordWrap(True)
+        side_layout.addWidget(self.shot_hint)
         shot_row = QHBoxLayout()
         shot_row.setSpacing(4)
         self.add_btn = QPushButton("Add shot")
-        self.add_btn.setToolTip("Add the current camera as the next shot.")
+        self.add_btn.setToolTip("Add a new shot after the selected one.")
         self.add_btn.clicked.connect(self.add_shot)
         self.remove_btn = QPushButton("Remove")
         self.remove_btn.setToolTip("Remove the selected shot.")
@@ -904,37 +1046,32 @@ class FlythroughTab(QWidget):
         camera_row.addWidget(self.camera_summary, 100)
         side_layout.addLayout(camera_row)
 
-        self.easting = self._spin(-1e7, 1e7, 1.0, " m")
-        self.northing = self._spin(-1e7, 1e7, 1.0, " m")
-        self.elevation = self._spin(-500, 9000, 1.0, " m")
-        self.heading = self._spin(0, 359.9, 1.0, "°")
-        self.pitch = self._spin(5, 85, 1.0, "°")
-        self.bank = self._spin(-45, 45, 1.0, "°")
-        self.bank.setToolTip("Roll the camera sideways. Positive leans right, negative leans left. "
-                             "The camera eases smoothly between the bank of each shot.")
-        self.fov = self._spin(20, 90, 1.0, "°")
-        self.fov.setValue(58)
         self.camera_panel = QWidget()
         grid = QGridLayout(self.camera_panel)
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(2)
-        fields = (("Easting", self.easting), ("Northing", self.northing),
-                  ("Elevation", self.elevation), ("Heading", self.heading),
-                  ("Pitch", self.pitch), ("Bank (− left, + right)", self.bank),
-                  ("Zoom / wide", self.fov))
-        for index, (label, widget) in enumerate(fields):
+        self.fields = {}
+        for index, (key, label, _low, _high, suffix) in enumerate(CAMERA_FIELDS):
+            widget = _Spin(key, suffix)
+            widget.setKeyboardTracking(False)
+            widget.installEventFilter(self)
+            widget.lineEdit().installEventFilter(self)
+            widget.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            widget.setMinimumSize(80, 22)
+            widget.setValue(FIELD_DEFAULT.get(key, 0.0))
+            setattr(self, key, widget)
+            self.fields[key] = widget
             row, col = divmod(index, 2)
             caption = QLabel(label)
             caption.setObjectName("fieldLabel")
             grid.addWidget(caption, row * 2, col)
             grid.addWidget(widget, row * 2 + 1, col)
-            widget.valueChanged.connect(self.on_camera_edited)
+            widget.valueChanged.connect(self.on_position_edited if key in POSITION_FIELDS
+                                        else self.on_camera_edited)
             widget.valueChanged.connect(self._update_camera_summary)
-        self.update_btn = QPushButton("Update shot")
-        self.update_btn.setToolTip("Replace the selected shot with the current camera.")
-        self.update_btn.clicked.connect(self.update_shot)
-        grid.addWidget(self.update_btn, 7, 1)
+        self.bank.setToolTip("Roll the camera sideways. Positive leans right, negative leans left. "
+                             "The camera eases smoothly between the bank of each shot.")
         self.camera_panel.hide()
         self.camera_toggle.toggled.connect(self.camera_panel.setVisible)
         self.camera_toggle.toggled.connect(self.camera_summary.setHidden)
@@ -1001,15 +1138,14 @@ class FlythroughTab(QWidget):
         self._update_camera_summary()
         self._set_ready(False)
 
-    def _spin(self, low, high, step, suffix):
-        box = QDoubleSpinBox()
-        box.setRange(low, high)
-        box.setDecimals(1)
-        box.setSingleStep(step)
-        box.setSuffix(suffix)
-        box.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        box.setMinimumSize(80, 22)
-        return box
+    def _flat(self, text, tip, action):
+        button = QToolButton()
+        button.setObjectName("flatToggle")
+        button.setText(text)
+        button.setToolTip(tip)
+        button.setCursor(Qt.PointingHandCursor)
+        button.clicked.connect(lambda _=False: action())
+        return button
 
     def _update_setup_label(self, *_):
         text = self.run_edit.text().strip()
@@ -1096,7 +1232,7 @@ class FlythroughTab(QWidget):
     def _set_ready(self, ready):
         for widget in (self.add_btn, self.remove_btn, self.preview_btn, self.movie_btn,
                        self.quality, self.auto_btn, self.manual_btn, self.auto_preview_btn,
-                       self.easting, self.northing, self.elevation, self.heading, self.pitch,
+                       self.latitude, self.longitude, self.elevation, self.heading, self.pitch,
                        self.bank, self.fov, self.bank_check, self.dem_movie_check):
             widget.setEnabled(ready)
         for button in self.mode_buttons:
@@ -1148,6 +1284,7 @@ class FlythroughTab(QWidget):
         if self.busy():
             return
         self.stop_preview()
+        self._flush()
         self.status.setText("Loading the 3D scene...")
         self.load_btn.setEnabled(False)
         from flythrough import load_path
@@ -1205,6 +1342,7 @@ class FlythroughTab(QWidget):
         self.load_btn.setEnabled(True)
         self.scene = scene
         self._flight_cache = None
+        self._geo = _Geo(scene["grid"]["crs"])
         from flythrough import default_shot, load_path
         saved = load_path(scene["run"]) or {}
         self.shots = list(saved.get("shots") or [])
@@ -1216,7 +1354,8 @@ class FlythroughTab(QWidget):
         self.bank_check.setChecked(bool(saved.get("auto_bank", True)))
         self.bank_check.blockSignals(False)
         self.path_map.set_scene(scene)
-        self.refresh_shots()
+        self._undo, self._redo = [], []
+        self.refresh_shots(0)
         self.load_path_map()
         if self._use_gl:
             self.preview_hint.hide()
@@ -1255,14 +1394,21 @@ class FlythroughTab(QWidget):
             self.setFocus()
         else:
             from flythrough import default_shot
-            self.apply_shot(self._manual_shot or default_shot(self.scene))
-            self.status.setText(MODE_HINTS[self.control_mode])
+            row = self._row()
+            self.apply_shot(self.shots[row] if row >= 0
+                            else self._manual_shot or default_shot(self.scene))
+            self.status.setText(self._hint())
             self.preview.setFocus()
         self.refresh_path_map()
         if save:
             self._save()
 
+    def _flush(self):
+        if self.save_timer.isActive():
+            self._save()
+
     def _save(self):
+        self.save_timer.stop()
         if self.scene is None:
             return
         from flythrough import save_path
@@ -1308,26 +1454,32 @@ class FlythroughTab(QWidget):
                 self.status.setText("The 3D scene did not load. Click Load scene to try again.")
 
     def current_shot(self):
-        return {
-            "easting": self.easting.value(),
-            "northing": self.northing.value(),
-            "elevation": self.elevation.value(),
-            "heading": self.heading.value(),
-            "pitch": self.pitch.value(),
-            "fov": self.fov.value(),
-            "bank": self.bank.value(),
-        }
+        shot = {"easting": self._position[0], "northing": self._position[1]}
+        shot.update((key, self.fields[key].value()) for key in SHOT_KEYS[2:])
+        return shot
+
+    def _set_position(self, easting, northing):
+        self._position = (float(easting), float(northing))
+        if self._geo is not None:
+            lat, lon = self._geo.latlon(*self._position)
+            self.latitude.setValue(lat)
+            self.longitude.setValue(lon)
+
+    def on_position_edited(self):
+        if self._updating or self._geo is None:
+            return
+        easting, northing = self._geo.eastnorth(self.latitude.value(), self.longitude.value())
+        if math.isfinite(easting) and math.isfinite(northing):
+            self._position = (float(easting), float(northing))
+            self.on_camera_edited()
 
     def apply_shot(self, shot):
         from flythrough import camera_from_shot
         self._updating = True
-        self.easting.setValue(shot["easting"])
-        self.northing.setValue(shot["northing"])
-        self.elevation.setValue(shot["elevation"])
-        self.heading.setValue(shot["heading"] % 360.0)
-        self.pitch.setValue(shot["pitch"])
-        self.fov.setValue(float(shot.get("fov", 58.0)))
-        self.bank.setValue(float(shot.get("bank", 0.0)))
+        self._set_position(shot["easting"], shot["northing"])
+        for key in SHOT_KEYS[2:]:
+            value = _value(shot, key)
+            self.fields[key].setValue(value % 360.0 if key == "heading" else value)
         self._updating = False
         if self.scene is not None:
             eye, aim = camera_from_shot(shot, self.scene)
@@ -1339,9 +1491,26 @@ class FlythroughTab(QWidget):
         self.stop_preview()
         from flythrough import camera_from_shot
         shot = self.current_shot()
+        row = self._row()
+        if row >= 0:
+            # Camera changes go straight into the selected shot.
+            now = time.monotonic()
+            fresh = not self._drag_saved if self._dragging else now - self._last_edit > 1.0
+            if fresh:
+                self._remember()
+            self._drag_saved = self._dragging
+            self._last_edit = now
+            self.shots[row] = shot
+            self._fill_row(row)
+            self.save_timer.start()
         eye, aim = camera_from_shot(shot, self.scene)
         self._show_view(eye, aim, shot["fov"], shot["bank"])
         self.refresh_path_map()
+
+    def _hint(self):
+        row = self._row()
+        hint = MODE_HINTS[self.control_mode]
+        return f"Editing shot {row + 1}. {hint}" if row >= 0 else hint
 
     def set_mode(self, mode):
         mode = int(mode)
@@ -1349,12 +1518,23 @@ class FlythroughTab(QWidget):
             return
         self.control_mode = mode
         self.mode_buttons[mode - 1].setChecked(True)
-        self.status.setText(MODE_HINTS[mode])
+        self.status.setText(self._hint())
         self.preview.setFocus()
+
+    def eventFilter(self, watched, event):
+        # Let undo and redo reach the shot history from inside a camera field.
+        if event.type() == QEvent.ShortcutOverride and (
+                event.matches(QKeySequence.Undo) or event.matches(QKeySequence.Redo)):
+            event.ignore()
+            return True
+        return super().eventFilter(watched, event)
 
     def keyPressEvent(self, event):
         focused = self.focusWidget()
         typing = isinstance(focused, (QDoubleSpinBox, QSpinBox, QLineEdit))
+        if focused is self.shot_table and event.key() in (Qt.Key_Delete, Qt.Key_Backspace):
+            self.remove_shot()
+            return
         if not typing and event.key() in (Qt.Key_1, Qt.Key_2, Qt.Key_3, Qt.Key_4, Qt.Key_5):
             self.set_mode(int(event.text() or (event.key() - Qt.Key_0)))
             return
@@ -1364,9 +1544,18 @@ class FlythroughTab(QWidget):
         self.preview.setFocus()
         if not self.auto:
             self.stop_preview(restore=True)
+            self._dragging = True
+            self._drag_saved = False
+            self.path_map.hold_fit = True
 
     def on_preview_released(self):
-        return
+        if self._dragging:
+            self._dragging = False
+            self._last_edit = 0.0
+            self.path_map.hold_fit = self._flight is not None
+            if self._drag_saved:
+                self._flush()
+                self.refresh_path_map()
 
     def on_drag(self, dx, dy):
         if self.scene is None or self.auto:
@@ -1380,8 +1569,11 @@ class FlythroughTab(QWidget):
         elif self.control_mode == 5:
             self.bank.setValue(self.bank.value() + dx * 0.15)
         else:
+            self._updating = True
             self.heading.setValue((self.heading.value() + dx * 0.25) % 360.0)
             self.pitch.setValue(float(np.clip(self.pitch.value() + dy * 0.2, 5.0, 85.0)))
+            self._updating = False
+            self.on_camera_edited()
 
     def on_wheel(self, steps):
         if self.scene is None or self.auto:
@@ -1405,8 +1597,7 @@ class FlythroughTab(QWidget):
         scale = max(self.scene["span"] / 400.0, 1.0)
         move = (-dx * right + dy * forward) * scale
         self._updating = True
-        self.easting.setValue(self.easting.value() + move[0])
-        self.northing.setValue(self.northing.value() + move[1])
+        self._set_position(self._position[0] + move[0], self._position[1] + move[1])
         self._updating = False
         self.on_camera_edited()
 
@@ -1433,23 +1624,55 @@ class FlythroughTab(QWidget):
     def on_preview_failed(self, message):
         self.status.setText(message.splitlines()[0])
 
-    def refresh_shots(self):
-        self.shot_list.blockSignals(True)
-        self.shot_list.clear()
-        for index, shot in enumerate(self.shots, 1):
-            text = f"{index}.  {shot['elevation']:.0f} m   {shot['heading']:.0f}°   {shot['pitch']:.0f}°"
-            bank = float(shot.get("bank", 0.0))
-            if abs(bank) >= 0.5:
-                text += f"   bank {bank:+.0f}°"
-            self.shot_list.addItem(text)
-        self.shot_list.blockSignals(False)
+    def _row(self):
+        row = self.shot_table.currentRow()
+        return row if 0 <= row < len(self.shots) else -1
+
+    def _fill_row(self, row):
+        blocked = self.shot_table.blockSignals(True)
+        for col, (key, _) in enumerate(TABLE_FIELDS):
+            value = _value(self.shots[row], key)
+            item = self.shot_table.item(row, col)
+            if item is None:
+                item = QTableWidgetItem()
+                item.setTextAlignment(Qt.AlignCenter)
+                self.shot_table.setItem(row, col, item)
+            if key == "elevation":
+                text = f"{value:.0f} m"
+            elif key == "bank":
+                text = f"{value:+.0f}°" if abs(value) >= 0.5 else "0°"
+            else:
+                text = f"{value:.0f}°"
+            item.setData(Qt.UserRole, value)
+            item.setText(text)
+        self.shot_table.blockSignals(blocked)
+
+    def refresh_shots(self, select=None):
+        """Redraw the shot table and select a row."""
+        row = self.shot_table.currentRow() if select is None else select
+        col = max(0, self.shot_table.currentColumn())
+        self.shot_table.blockSignals(True)
+        self.shot_table.clearContents()
+        self.shot_table.setRowCount(len(self.shots))
+        for index in range(len(self.shots)):
+            self._fill_row(index)
+        if self.shots:
+            self.shot_table.setCurrentCell(min(max(row, 0), len(self.shots) - 1), col)
+        self.shot_table.blockSignals(False)
         self.shots_title.setText(f"Shots ({len(self.shots)})" if self.shots else "Shots")
         self._update_shot_buttons()
         self.refresh_path_map()
 
     def _update_shot_buttons(self):
-        self.update_btn.setEnabled(self.scene is not None
-                                   and 0 <= self.shot_list.currentRow() < len(self.shots))
+        row = self._row() if self.scene is not None else -1
+        self.remove_btn.setEnabled(row >= 0)
+        self.up_btn.setEnabled(row > 0)
+        self.down_btn.setEnabled(0 <= row < len(self.shots) - 1)
+        self.undo_btn.setEnabled(self.scene is not None and bool(self._undo))
+        self.camera_toggle.set_label(f"Edit shot {row + 1}" if row >= 0 else "Camera")
+        self.shot_hint.setText(
+            "Double-click a value to type it in."
+            if self.shots else "Place the camera, then click Add shot.")
 
     def load_path_map(self):
         from pit_map import load_pits
@@ -1473,50 +1696,114 @@ class FlythroughTab(QWidget):
             if self.eye is not None:
                 live = shot_from_camera(self.eye, self.aim, self.scene, self.view_fov, self.view_bank)
         else:
-            live = self.current_shot()
+            live = None if self._row() >= 0 else self.current_shot()
         self._draw_path_map(live)
 
     def _draw_path_map(self, live):
-        current = self.shot_list.currentRow()
+        current = self.shot_table.currentRow()
         self.path_map.show_path([] if self.auto else self.shots, self._map_path, self._features,
                                 current if current >= 0 else None, live)
+
+    def _snapshot(self):
+        return [dict(shot) for shot in self.shots], self._row()
+
+    def _remember(self):
+        self._undo.append(self._snapshot())
+        del self._undo[:-100]
+        self._redo = []
+        self._last_edit = 0.0
+        self.undo_btn.setEnabled(True)
+
+    def _commit(self, row, message):
+        """Show and save a changed shot list."""
+        self._last_edit = 0.0
+        self.refresh_shots(row)
+        if self._row() >= 0:
+            self.apply_shot(self.shots[self._row()])
+        self._save()
+        self.status.setText(message)
+
+    def _step_history(self, source, target, message):
+        if self.scene is None or self.auto or not source:
+            return
+        self.stop_preview()
+        target.append(self._snapshot())
+        self.shots, row = source.pop()
+        self._commit(row, message)
+
+    def undo(self):
+        self._step_history(self._undo, self._redo, "Change undone.")
+
+    def redo(self):
+        self._step_history(self._redo, self._undo, "Change redone.")
 
     def add_shot(self):
         if self.scene is None:
             return
         self.stop_preview(restore=True)
-        self.shots.append(self.current_shot())
-        self.refresh_shots()
-        self.shot_list.setCurrentRow(len(self.shots) - 1)
-        self._save()
-        self.refresh_path_map()
-        self.status.setText(f"{len(self.shots)} shot{'' if len(self.shots) == 1 else 's'} saved.")
-
-    def update_shot(self):
-        row = self.shot_list.currentRow()
-        if self.scene is None or not 0 <= row < len(self.shots):
-            return
-        self.stop_preview(restore=True)
-        self.shots[row] = self.current_shot()
-        self.refresh_shots()
-        self.shot_list.setCurrentRow(row)
-        self._save()
-        self.status.setText(f"Shot {row + 1} updated.")
+        row = self._row()
+        self._remember()
+        if row < 0:
+            self.shots.append(self.current_shot())
+            self._commit(len(self.shots) - 1, "Shot 1 added. Click Add shot again for the next one.")
+        elif row < len(self.shots) - 1:
+            self.shots.insert(row + 1, _between(self.shots[row], self.shots[row + 1]))
+            self._commit(row + 1, f"Shot {row + 2} added between its neighbours. "
+                                  "Move the camera to adjust it.")
+        else:
+            self.shots.append(dict(self.shots[row]))
+            self._commit(row + 1, f"Shot {row + 2} added here. Move the camera to place it.")
 
     def remove_shot(self):
-        row = self.shot_list.currentRow()
-        if 0 <= row < len(self.shots):
-            self.stop_preview(restore=True)
-            del self.shots[row]
-            self.refresh_shots()
-            self._save()
+        row = self._row()
+        if self.scene is None or row < 0:
+            return
+        self.stop_preview(restore=True)
+        self._remember()
+        del self.shots[row]
+        self._commit(min(row, len(self.shots) - 1), f"Shot {row + 1} removed.")
+
+    def move_shot(self, step):
+        row = self._row()
+        other = row + step
+        if self.scene is None or row < 0 or not 0 <= other < len(self.shots):
+            return
+        self.stop_preview(restore=True)
+        self._remember()
+        self.shots[row], self.shots[other] = self.shots[other], self.shots[row]
+        self._commit(other, f"Shot {row + 1} moved to position {other + 1}.")
+
+    def _on_cell_changed(self, row, _col, old_row, _old_col):
+        if row != old_row:
+            self.goto_shot(row)
+
+    def _on_item_changed(self, item):
+        row, key = item.row(), TABLE_FIELDS[item.column()][0]
+        try:
+            value = float(item.text())
+        except ValueError:
+            self._fill_row(row)
+            return
+        if abs(value - _value(self.shots[row], key)) < 0.05:
+            self._fill_row(row)
+            return
+        self.stop_preview()
+        self._remember()
+        self.shots[row] = {**self.shots[row], key: value}
+        self._fill_row(row)
+        self.apply_shot(self.shots[row])
+        self.refresh_path_map()
+        self._save()
+        self.status.setText(f"Shot {row + 1} updated.")
 
     def goto_shot(self, row):
         self._update_shot_buttons()
         if 0 <= row < len(self.shots):
             self.stop_preview()
+            self._last_edit = 0.0
             self.apply_shot(self.shots[row])
             self.refresh_path_map()
+            self.status.setText(self._hint())
 
     def preview_path(self):
         if self.scene is None:
@@ -1599,6 +1886,7 @@ class FlythroughTab(QWidget):
         if not self.auto and len(self.shots) < 2:
             QMessageBox.information(self, "Need more shots", "Add at least two camera shots.")
             return
+        self._flush()
         self._movie_controls(True)
         self.status.setText("Exporting the highest-resolution 8K movie..." if high
                             else "Making the fly-through movie...")
@@ -1657,6 +1945,7 @@ class FlythroughTab(QWidget):
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(newest)))
 
     def shutdown(self):
+        self._flush()
         self.preview_timer.stop()
         self.play_timer.stop()
         self.gl_preview.cleanup_gl()

@@ -82,7 +82,10 @@ slope of the survey. <b>Manual</b> flies through your own shots. Switching keeps
 In Manual, press 1 to move across the map,
 2 for height, 3 for zoom or wide, 4 to look around, and 5 to bank. Drag the preview
 to move the camera. The preview is drawn on the graphics card, so it stays live
-while you move. <b>Update shot</b> replaces the selected shot with the current camera.
+while you move. Click a shot in the list to edit it. Moving the camera or changing its values updates
+that shot straight away, and double-clicking a value in the list lets you type it.
+<b>Add shot</b> puts a new shot after the selected one. The arrows reorder shots and
+<b>Undo</b> takes back a change.
 <b>Bank into turns</b> leans the camera into each turn and rolls smoothly in and out.
 You can also set a <b>Bank</b> angle on each shot. Positive leans right and negative leans left.
 <b>Preview</b> plays the flight at movie speed.
