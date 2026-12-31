@@ -43,7 +43,7 @@ QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus { border-color: #2f6fb3
 QLineEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled {
     background: #f4f5f6; color: #a0a6ac; border-color: #e0e3e6;
 }
-QComboBox { padding-right: 28px; combobox-popup: 0; }
+QComboBox { combobox-popup: 0; }
 QComboBox::drop-down { border: none; width: 28px; }
 QComboBox::down-arrow { image: none; width: 0; height: 0; }
 QComboBox QAbstractItemView {
@@ -51,7 +51,7 @@ QComboBox QAbstractItemView {
     selection-background-color: #e3edf8; selection-color: #2b333b;
 }
 QComboBox QAbstractItemView::item { min-height: 26px; padding-left: 6px; }
-QAbstractSpinBox { padding-right: 26px; }
+QAbstractSpinBox { padding-right: 0; }
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
     subcontrol-origin: border; width: 24px; border: none; background: transparent;
     margin-right: 2px;
@@ -370,7 +370,15 @@ class ReconstructionTab(QWidget):
         self._build_camera(left)
         left.addStretch(1)
 
-        columns.addWidget(self._build_run_panel(), 2)
+        holder = QWidget()
+        holder.setMinimumWidth(290)
+        holder.setMaximumWidth(420)
+        self.panel_column = QVBoxLayout(holder)
+        self.panel_column.setContentsMargins(0, 0, 0, 0)
+        self.panel_column.addWidget(self._build_run_panel(), 1)
+        self.panel_column.addStretch(0)
+        self.show_checks("")
+        columns.addWidget(holder, 2)
         self.reload_cameras()
         self.update_summaries()
 
@@ -528,8 +536,6 @@ class ReconstructionTab(QWidget):
     def _build_run_panel(self):
         panel = QFrame()
         panel.setObjectName("runPanel")
-        panel.setMinimumWidth(290)
-        panel.setMaximumWidth(420)
         side = QVBoxLayout(panel)
         side.setContentsMargins(18, 18, 18, 18)
         side.setSpacing(10)
@@ -541,8 +547,8 @@ class ReconstructionTab(QWidget):
         self.resume_note = _label("Finished steps are reused if you stop and start again.",
                                   "fieldLabel", wrap=True)
         self.resume_note.setAlignment(Qt.AlignCenter)
+        self.resume_note.setContentsMargins(0, 0, 0, 6)
         side.addWidget(self.resume_note)
-        side.addSpacing(6)
 
         self.status_label = _label("Ready", "statusText", wrap=True)
         self.status_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -585,8 +591,7 @@ class ReconstructionTab(QWidget):
         self.check_view.setReadOnly(True)
         self.check_view.setMinimumHeight(60)
         self.check_view.hide()
-        side.addWidget(self.check_view, 100)
-        side.addStretch(1)
+        side.addWidget(self.check_view, 1)
 
         controls = QHBoxLayout()
         controls.setSpacing(8)
@@ -643,6 +648,9 @@ class ReconstructionTab(QWidget):
         self.check_view.setPlainText(summary)
         self.check_view.setVisible(bool(summary))
         self.check_hint.setVisible(not summary)
+        # The panel hugs its contents until there are results to fill it.
+        self.panel_column.setStretch(1, 0 if summary else 1)
+        self.panel_column.setStretch(0, 1 if summary else 0)
         # Space the lines apart so wrapped checks stay easy to tell apart.
         cursor = self.check_view.textCursor()
         cursor.select(QTextCursor.Document)
@@ -899,6 +907,7 @@ class ReconstructionTab(QWidget):
 
     def _set_running(self, running):
         self.start_btn.setEnabled(not running)
+        self.start_btn.setVisible(not running)
         self.stop_btn.setEnabled(running)
         self.stop_btn.setVisible(running)
         self.progress_row.show()

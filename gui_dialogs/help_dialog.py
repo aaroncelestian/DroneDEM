@@ -10,11 +10,11 @@ CAMERA_HELP = """
 <p>These values tell the solver how the lens bends light. A wrong lens can
 leave a dome or bowl in the ground, even when the photos still match well.</p>
 
-<h3>Camera</h3>
+<h3>Preset</h3>
 <p>Choose a saved lens. <b>DJI Mini 4 Pro</b> uses the calibrated lens stored
 for 4032 × 2268 photos. <b>Estimate from photos</b> lets COLMAP solve the lens
-from the survey. <b>Custom</b> uses the numbers in this box. Saved cameras also
-appear in this list.</p>
+from the survey. <b>Custom</b> uses the numbers under <b>Lens settings</b>. Saved cameras also
+appear in this list. Open <b>Lens settings</b> to see or change the values below.</p>
 
 <h3>Sensor width (mm)</h3>
 <p>Physical width of the camera sensor. With focal length, this sets the
@@ -64,8 +64,10 @@ USER_GUIDE = """
 <h3>4 Build</h3>
 <p>Make a test block first if you want a short check, then build the full
 survey. Point-cloud quality sets how much the photos are scaled before
-matching. Ultra uses the full photographs. The Camera box sets the lens;
-open <b>Help &gt; Camera settings</b> for each field.</p>
+matching. Ultra uses the full photographs. <b>Photo filters</b> sets the minimum
+height and whether angled photos are used. The Camera section sets the lens, and
+<b>Lens settings</b> holds its values; open <b>Help &gt; Camera settings</b> for each field.
+Progress and check results appear on the right.</p>
 
 <h3>5 Maps</h3>
 <p>Review hillshade, orthomosaic and comparison maps. Short buttons have

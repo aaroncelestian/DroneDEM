@@ -161,7 +161,9 @@ Work through the numbered tabs from left to right.
 #### 3. Build
 - Open the **Build** tab
 - Choose **Test block near the survey centre** for a short check, or **All usable photos** for the full survey
-- Click **Build DEM and Orthomosaic**
+- Open **Photo filters** to change the minimum height or include angled photos, and
+  **Lens settings** to edit the camera values
+- Click **Build DEM and Orthomosaic**. Progress and check results appear on the right
 - Finished steps are reused if you stop and start again
 - The same steps work from the command line:
 
@@ -308,9 +310,9 @@ Reconstruction runs are kept in `~/DroneDEM_runs/<name>/`:
 
 DroneDEM reads the camera make, model and focal length from the photos. A calibrated lens is stored for the DJI Mini 4 Pro. Other cameras can be saved from the Build tab, or COLMAP can estimate the lens from the photos.
 
-On the Build tab, **Help** beside the camera settings explains each field. The same notes are in **Help > Camera settings**. **Help > User Guide**, or F1, covers the full workflow. **Help > Check for Updates** asks GitHub whether a newer release is available. An installed copy can download that package and start the installer.
+On the Build tab, **Lens settings** holds the values below, and **Help** beside the camera preset explains each field. The same notes are in **Help > Camera settings**. **Help > User Guide**, or F1, covers the full workflow. **Help > Check for Updates** asks GitHub whether a newer release is available. An installed copy can download that package and start the installer.
 
-- **Camera**: saved lens, or estimate the lens from the photos
+- **Preset**: saved lens, or estimate the lens from the photos
 - **Sensor width** and **focal length**: set the starting focal length in pixels
 - **k1** and **k2**: radial distortion
 - **p1** and **p2**: tangential distortion
