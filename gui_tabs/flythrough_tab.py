@@ -127,8 +127,10 @@ class MovieWorker(QThread):
     failed = Signal(str)
 
     def __init__(self, run, shots, filled, landscape, seconds, high=False, include_dem=True,
-                 auto=False, auto_bank=True):
+                 auto=False, auto_bank=True, overlays=None, facts=None):
         super().__init__()
+        self.overlays = overlays
+        self.facts = facts or {}
         self.folder = Path(run)
         self.shots = list(shots)
         self.auto = auto
@@ -145,15 +147,19 @@ class MovieWorker(QThread):
 
     def run(self):
         try:
-            from flythrough import HIGH_SIZE, MOVIE_SIZE, Stopped, build_flythrough, save_path
+            from flythrough import (HIGH_SIZE, MOVIE_SIZE, Stopped, build_flythrough,
+                                    overlay_settings, save_path)
             save_path(self.folder, self.shots, self.filled, self.landscape, self.seconds,
-                      include_dem=self.include_dem, auto=self.auto, auto_bank=self.auto_bank)
+                      include_dem=self.include_dem, auto=self.auto, auto_bank=self.auto_bank,
+                      overlays=self.overlays)
+            overlays = overlay_settings(self.overlays)
+            overlays["text"] = {**self.facts, **overlays["text"]}
             written = build_flythrough(
                 self.folder, seconds=self.seconds, size=HIGH_SIZE if self.high else MOVIE_SIZE,
                 log=self.log_message.emit, progress=self.progress_updated.emit,
                 should_stop=lambda: self.should_stop, filled=self.filled,
                 landscape=self.landscape, shots=[] if self.auto else self.shots, high=self.high,
-                include_dem=self.include_dem, auto_bank=self.auto_bank)
+                include_dem=self.include_dem, auto_bank=self.auto_bank, overlays=overlays)
             self.finished_ok.emit([str(path) for path in written])
         except Stopped:
             self.stopped.emit()
@@ -769,6 +775,8 @@ class FlythroughTab(QWidget):
         self._features = []
         self._map_tick = 0
         self._geo = None
+        self.overlays = None
+        self._facts = None
         self._position = (0.0, 0.0)
         self._undo = []
         self._redo = []
@@ -1072,7 +1080,16 @@ class FlythroughTab(QWidget):
 
         # Movie controls stay pinned at the bottom of the panel.
         outer.addWidget(_divider())
-        outer.addWidget(_section("Movie"))
+        movie_header = QHBoxLayout()
+        movie_header.addWidget(_section("Movie"))
+        movie_header.addStretch()
+        self.overlay_btn = QPushButton("Overlays...")
+        self.overlay_btn.setProperty("compact", True)
+        self.overlay_btn.setStyleSheet("QPushButton { min-height: 22px; font-size: 12px; }")
+        self.overlay_btn.setToolTip("Choose the labels and compass drawn on the movie.")
+        self.overlay_btn.clicked.connect(self.choose_overlays)
+        movie_header.addWidget(self.overlay_btn)
+        outer.addLayout(movie_header)
         movie_row = QHBoxLayout()
         self.seconds = QSpinBox()
         self.seconds.setRange(4, 120)
@@ -1223,7 +1240,8 @@ class FlythroughTab(QWidget):
         for widget in (self.add_btn, self.remove_btn, self.preview_btn, self.movie_btn,
                        self.quality, self.auto_btn, self.manual_btn, self.auto_preview_btn,
                        self.latitude, self.longitude, self.elevation, self.heading, self.pitch,
-                       self.bank, self.fov, self.bank_check, self.dem_movie_check):
+                       self.bank, self.fov, self.bank_check, self.dem_movie_check,
+                       self.overlay_btn):
             widget.setEnabled(ready)
         for button in self.mode_buttons:
             button.setEnabled(ready and not self.auto)
@@ -1333,9 +1351,12 @@ class FlythroughTab(QWidget):
         self.scene = scene
         self._flight_cache = None
         self._geo = _Geo(scene["grid"]["crs"])
-        from flythrough import default_shot, load_path
+        from flythrough import default_shot, load_path, overlay_settings
         saved = load_path(scene["run"]) or {}
         self.shots = list(saved.get("shots") or [])
+        self.overlays = overlay_settings(saved.get("overlays"))
+        self._facts = None
+        self._update_overlay_label()
         self.setup_toggle.setChecked(False)
         if saved:
             self.seconds.setValue(int(saved.get("seconds", 24)))
@@ -1405,7 +1426,42 @@ class FlythroughTab(QWidget):
         save_path(self.scene["run"], self.shots, self.filled_check.isChecked(),
                   self.landscape_check.isChecked(), self.seconds.value(),
                   include_dem=self.dem_movie_check.isChecked(), auto=self.auto,
-                  auto_bank=self.bank_check.isChecked())
+                  auto_bank=self.bank_check.isChecked(), overlays=self.overlays)
+
+    def _survey_facts(self):
+        """Project name, drone and date for the loaded run."""
+        if self.scene is None:
+            return {}
+        run = Path(self.scene["run"])
+        project = None
+        linked = self.project_run()
+        if linked is not None and Path(linked).resolve() == run.resolve():
+            project = self.main_window.project_tab.get_current_project_path()
+        if self._facts is None or self._facts[0] != project:
+            from flythrough import survey_facts
+            self._facts = (project, survey_facts(run, project))
+        return self._facts[1]
+
+    def _update_overlay_label(self):
+        count = len(self.overlays["show"]) if self.overlays else 0
+        self.overlay_btn.setText(f"Overlays ({count})..." if count else "Overlays (off)...")
+
+    def choose_overlays(self):
+        if self.scene is None or self.eye is None:
+            return
+        self.stop_preview(restore=True)
+        from gui_dialogs.overlay_dialog import OverlayDialog
+        # Reusing the live view opens the dialog at once.
+        backdrop = self.gl_preview.grabFramebuffer() if self._use_gl else None
+        dialog = OverlayDialog(self.scene, (self.eye, self.aim, self.view_fov, self.view_bank),
+                               self.overlays, self._survey_facts(), self, backdrop)
+        if dialog.exec():
+            self.overlays = dialog.settings()
+            self._update_overlay_label()
+            self._save()
+            count = len(self.overlays["show"])
+            self.status.setText(f"{count} overlay{'' if count == 1 else 's'} will be drawn on the movie."
+                                if count else "The movie will have no overlays.")
 
     def _flight_path(self):
         """The camera path the movie will fly, sampled for the preview."""
@@ -1860,6 +1916,7 @@ class FlythroughTab(QWidget):
         self.movie_btn.setText("Stop movie" if running else "Make movie")
         self.movie_btn.setEnabled(True)
         for widget in (self.quality, self.seconds, self.dem_movie_check, self.bank_check,
+                       self.overlay_btn,
                        self.auto_btn, self.manual_btn):
             widget.setEnabled(not running)
 
@@ -1877,13 +1934,17 @@ class FlythroughTab(QWidget):
             QMessageBox.information(self, "Need more shots", "Add at least two camera shots.")
             return
         self._flush()
+        facts = {}
+        if self.scene is not None and Path(self.scene["run"]).resolve() == folder.resolve():
+            facts = self._survey_facts()
         self._movie_controls(True)
         self.status.setText("Exporting the highest-resolution 8K movie..." if high
                             else "Making the fly-through movie...")
         self.worker = MovieWorker(folder, self.shots, self.filled_check.isChecked(),
                                   self.landscape_check.isChecked(), self.seconds.value(),
                                   high=high, include_dem=self.dem_movie_check.isChecked(),
-                                  auto=self.auto, auto_bank=self.bank_check.isChecked())
+                                  auto=self.auto, auto_bank=self.bank_check.isChecked(),
+                                  overlays=self.overlays, facts=facts)
         self._hold_thread(self.worker)
         self.worker.log_message.connect(self.log_message.emit)
         self.worker.progress_updated.connect(self.progress_updated.emit)
@@ -1900,8 +1961,6 @@ class FlythroughTab(QWidget):
         self._update_play(folder)
         self.log_message.emit("Fly-through movie finished")
         self.progress_updated.emit(-1, "")
-        if self.main_window and hasattr(self.main_window, "maps_tab"):
-            self.main_window.maps_tab.reload_maps()
 
     def on_movie_stopped(self):
         self._movie_controls(False)

@@ -17,9 +17,11 @@ A run writes to <run folder>/products:
 """
 
 import argparse
+import datetime
 import json
 import math
 import os
+import re
 from pathlib import Path
 
 import matplotlib
@@ -781,38 +783,246 @@ def camera_path(z, valid, cell, frames, aspect=16 / 9):
 # Labels and video
 # --------------------------------------------------------------------------
 
-def _font(size):
+OVERLAYS = (
+    ("details", "Image type, resolution and vertical exaggeration"),
+    ("compass", "Compass"),
+    ("position", "Latitude, longitude and altitude"),
+    ("project", "Project name"),
+    ("drone", "Drone model"),
+    ("date", "Imaging date"),
+)
+DEFAULT_OVERLAYS = ("details", "compass")
+OVERLAY_TEXT = ("project", "drone", "date")
+
+
+def overlay_settings(settings=None):
+    """Overlay choices with defaults filled in: {"show": [...], "text": {...}}."""
+    settings = settings if isinstance(settings, dict) else {}
+    show = settings.get("show", DEFAULT_OVERLAYS)
+    text = settings.get("text") or {}
+    return {"show": [key for key, _ in OVERLAYS if key in show],
+            "text": {key: str(text[key]) for key in OVERLAY_TEXT if text.get(key)}}
+
+
+def _font(size, bold=False):
+    name = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
     try:
-        return ImageFont.load_default(size=size)
-    except TypeError:
-        return ImageFont.load_default()
+        return ImageFont.truetype(os.path.join(matplotlib.get_data_path(), "fonts", "ttf", name),
+                                  max(6, round(size)))
+    except OSError:
+        return ImageFont.load_default(size=max(6, round(size)))
+
+
+def _drone_name(make, model, product=""):
+    make, model, product = (str(v or "").replace("\x00", "").strip() for v in (make, model, product))
+    from camera_detect import KNOWN_CAMERAS
+    if model in KNOWN_CAMERAS:
+        return KNOWN_CAMERAS[model]["name"]
+    name = product or model
+    if not name:
+        return make
+    return name if not make or name.lower().startswith(make.lower()) else f"{make} {name}"
+
+
+def _parse_date(text):
+    match = re.search(r"((?:19|20)\d\d)[-:]?(\d\d)[-:]?(\d\d)", str(text or ""))
+    if not match:
+        return None
+    try:
+        return datetime.date(*map(int, match.groups()))
+    except ValueError:
+        return None
+
+
+def _date_text(days):
+    days = sorted(d for d in days if d)
+    if not days:
+        return ""
+    first, last = days[0], days[-1]
+    def full(d):
+        return f"{d:%b} {d.day}, {d.year}"
+
+    if first == last:
+        return full(first)
+    if first.year != last.year:
+        return f"{full(first)} – {full(last)}"
+    if first.month != last.month:
+        return f"{first:%b} {first.day} – {full(last)}"
+    return f"{first:%b} {first.day}–{last.day}, {last.year}"
+
+
+def _image_facts(path):
+    """Drone name and capture date recorded in one survey image."""
+    drone, day = "", None
+    try:
+        with Image.open(path) as image:
+            exif = image.getexif()
+            xmp = image.info.get("xmp") or b""
+            if isinstance(xmp, str):
+                xmp = xmp.encode()
+            product = re.search(rb'ProductName="([^"]+)"', xmp)
+            drone = _drone_name(exif.get(0x010F), exif.get(0x0110),
+                                product.group(1).decode("utf-8", "replace") if product else "")
+            day = _parse_date(exif.get_ifd(0x8769).get(0x9003) or exif.get(0x0132))
+    except Exception:
+        pass
+    return drone, day or _name_date(Path(path).name)
+
+
+def _name_date(name):
+    match = re.search(r"(?<!\d)(20\d{6})(?:\d{6})?(?!\d)", name)
+    return _parse_date(match.group(1)) if match else None
+
+
+def survey_facts(run, project=None):
+    """Project name, drone model and imaging date for a run, where they are known."""
+    run = Path(run)
+    project = Path(project) if project else (run if (run / "project.json").exists() else None)
+    name = ""
+    if project is not None:
+        try:
+            name = json.loads((project / "project.json").read_text()).get("name") or ""
+        except (OSError, ValueError, AttributeError):
+            pass
+        name = name or project.name
+    drone, days = "", []
+    folder = run / "images"
+    images = sorted(p for p in folder.iterdir()
+                    if p.suffix.lower() in (".jpg", ".jpeg", ".tif", ".tiff")) if folder.is_dir() else []
+    if images:
+        picks = sorted({round(i) for i in np.linspace(0, len(images) - 1, min(12, len(images)))})
+        for i in picks:
+            found, day = _image_facts(images[i])
+            drone = drone or found
+            days.append(day)
+        days += [_name_date(p.name) for p in images]
+    elif (run / "cameras.json").exists():
+        try:
+            days = [_name_date(n) for n in json.loads((run / "cameras.json").read_text())["cameras"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    table = project / "metadata" / "image_metadata.csv" if project is not None else None
+    if table is not None and table.is_file() and (not drone or not any(days)):
+        import csv
+        with table.open(newline="", encoding="utf-8", errors="replace") as handle:
+            rows = list(csv.DictReader(handle))
+        if rows and not drone:
+            drone = _drone_name(rows[0].get("camera_make"), rows[0].get("camera_model"))
+        if not any(days):
+            days = [_parse_date(r.get("datetime") or r.get("date_time")) for r in rows]
+    return {"project": name or run.name, "drone": drone, "date": _date_text(days)}
+
+
+def _resolution_text(path):
+    with rasterio.open(path) as src:
+        gsd = abs(float(src.res[0]))
+    if gsd < 1:
+        return f"{round(gsd * 100, 1):g} cm resolution"
+    return f"{round(gsd, 2):g} m resolution"
+
+
+def _blend(frame, patch, x, y):
+    """Lay an RGBA patch over the frame with its top-left corner at x, y."""
+    colour, alpha = patch
+    h, w = alpha.shape[:2]
+    x, y = int(x), int(y)
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(frame.shape[1], x + w), min(frame.shape[0], y + h)
+    if x1 <= x0 or y1 <= y0:
+        return
+    c = colour[y0 - y:y1 - y, x0 - x:x1 - x]
+    a = alpha[y0 - y:y1 - y, x0 - x:x1 - x]
+    region = frame[y0:y1, x0:x1].astype(np.float32)
+    frame[y0:y1, x0:x1] = (region + (c - region) * a).astype(np.uint8)
+
+
+def _patch(layer):
+    rgba = np.asarray(layer, np.float32)
+    return rgba[..., :3], rgba[..., 3:] / 255
 
 
 class Overlay:
-    """Title, exaggeration note and a north arrow drawn over each frame."""
+    """The chosen labels and compass drawn over each frame."""
 
-    def __init__(self, title, subtitle, width, height):
+    PANEL = (20, 24, 28, 150)
+    BRIGHT = (255, 255, 255, 255)
+    SOFT = (225, 230, 235, 255)
+
+    def __init__(self, width, height, settings, scene, job, facts=None):
+        settings = overlay_settings(settings)
+        self.show = set(settings["show"])
         self.width, self.height = width, height
-        unit = height / 720
-        self.unit = unit
-        layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        self.unit = u = height / 720
+        self.margin = round(22 * u)
+        self.big, self.small = _font(23 * u, bold=True), _font(15 * u)
+        self.scene = scene
+        key, label, _ = job
+        text = {**(facts or {}), **settings["text"]}
+
+        lines = []
+        if "project" in self.show and text.get("project"):
+            lines.append((text["project"], self.big, self.BRIGHT))
+        if "details" in self.show:
+            found = sources(scene["run"], scene.get("filled", True))
+            source = found["ortho"] if key == "orthomosaic" else (found["dtm"] or found["dsm"])
+            parts = [_resolution_text(source)] if source else []
+            parts.append(f"{scene['exaggeration']:g}× vertical exaggeration")
+            lines.append((label, self.small if lines else self.big, self.BRIGHT))
+            lines.append(("  ·  ".join(parts), self.small, self.SOFT))
+        credit = [text[k] for k in ("drone", "date") if k in self.show and text.get(k)]
+        if credit:
+            lines.append(("  ·  ".join(credit), self.small, self.SOFT if lines else self.BRIGHT))
+        self.panel = self._panel(lines) if lines else None
+
+        self.geo = None
+        if "position" in self.show:
+            from pyproj import Transformer
+            self.geo = Transformer.from_crs(scene["grid"]["crs"], "EPSG:4326", always_xy=True)
+            widest = "00.00000° N    000.00000° W    Alt 0000 m"
+            self.position_width = self.small.getlength(widest)
+
+    def _panel(self, lines, min_width=0):
+        u = self.unit
+        pad, gap = round(13 * u), round(7 * u)
+        limit = self.width * 0.7 - 2 * pad
+        rows = []
+        for text, font, colour in lines:
+            if font.getlength(text) > limit:
+                while len(text) > 1 and font.getlength(text + "…") > limit:
+                    text = text[:-1]
+                text = text.rstrip() + "…"
+            ascent, descent = font.getmetrics()
+            rows.append((text, font, colour, ascent + descent))
+        width = int(max(min_width, *(font.getlength(t) for t, font, _, _ in rows))) + 2 * pad
+        height = sum(r[3] for r in rows) + gap * (len(rows) - 1) + 2 * pad - round(4 * u)
+        layer = Image.new("RGBA", (width, height), (*self.PANEL[:3], 0))
         draw = ImageDraw.Draw(layer)
-        big, small = _font(round(26 * unit)), _font(round(16 * unit))
-        pad = round(14 * unit)
-        x, y = round(24 * unit), round(22 * unit)
-        tw = max(draw.textlength(title, font=big), draw.textlength(subtitle, font=small))
-        draw.rounded_rectangle([x, y, x + tw + 2 * pad, y + round(74 * unit)], radius=round(8 * unit),
-                               fill=(20, 24, 28, 150))
-        draw.text((x + pad, y + round(10 * unit)), title, font=big, fill=(255, 255, 255, 255))
-        draw.text((x + pad, y + round(44 * unit)), subtitle, font=small, fill=(225, 230, 235, 255))
-        rgba = np.asarray(layer, np.float32)
-        self.box = (slice(0, y + round(80 * unit)), slice(0, min(width, int(x + tw + 3 * pad))))
-        self.colour = rgba[self.box][..., :3]
-        self.alpha = rgba[self.box][..., 3:] / 255
+        draw.rounded_rectangle([0, 0, width - 1, height - 1], radius=round(8 * u), fill=self.PANEL)
+        y = pad - round(2 * u)
+        for text, font, colour, size in rows:
+            draw.text((pad, y), text, font=font, fill=colour)
+            y += size + gap
+        return _patch(layer)
+
+    def position_text(self, eye):
+        s = self.scene
+        lon, lat = self.geo.transform(eye[0] + s["west"], eye[1] + s["south"])
+        altitude = eye[2] / s["exaggeration"] + s["floor"]
+        return (f"{abs(lat):.5f}° {'N' if lat >= 0 else 'S'}    "
+                f"{abs(lon):.5f}° {'E' if lon >= 0 else 'W'}    Alt {altitude:.0f} m")
 
     def draw(self, frame, eye, aim, bank=0.0):
-        region = frame[self.box].astype(np.float32)
-        frame[self.box] = (region * (1 - self.alpha) + self.colour * self.alpha).astype(np.uint8)
+        if self.panel is not None:
+            _blend(frame, self.panel, self.margin, self.margin)
+        if self.geo is not None:
+            patch = self._panel([(self.position_text(eye), self.small, self.BRIGHT)],
+                                self.position_width)
+            _blend(frame, patch, self.margin, self.height - self.margin - patch[1].shape[0])
+        if "compass" in self.show:
+            self._compass(frame, eye, aim, bank)
+        return frame
+
+    def _compass(self, frame, eye, aim, bank):
         look = np.asarray(aim[:2]) - np.asarray(eye[:2])
         angle = math.atan2(look[0], look[1])  # heading clockwise from north
         u = self.unit
@@ -832,7 +1042,6 @@ class Overlay:
         lx, ly = cx + nx * radius * 0.6, cy + ny * radius * 0.6
         cv2.putText(frame, "N", (int(lx - tw / 2), int(ly + th / 2)), cv2.FONT_HERSHEY_SIMPLEX,
                     scale, (255, 255, 255), thick, cv2.LINE_AA)
-        return frame
 
 
 class Video:
@@ -908,7 +1117,7 @@ def load_path(run):
 
 
 def save_path(run, shots, filled=True, landscape=True, seconds=24.0, include_dem=True,
-              auto=False, auto_bank=True):
+              auto=False, auto_bank=True, overlays=None):
     path = path_file(run)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({
@@ -918,6 +1127,7 @@ def save_path(run, shots, filled=True, landscape=True, seconds=24.0, include_dem
         "include_dem": bool(include_dem),
         "auto": bool(auto),
         "auto_bank": bool(auto_bank),
+        "overlays": overlay_settings(overlays),
         "shots": shots,
     }, indent=2))
     return path
@@ -1378,7 +1588,8 @@ def render_scene(scene, eye, aim, size=(960, 540), fov=FOV, bank=0.0):
 
 def build_flythrough(run, out=None, seconds=24.0, size=MOVIE_SIZE, log=print, progress=None,
                      should_stop=None, filled=True, landscape=False, shots=None, high=False,
-                     include_dem=True, include_ortho=True, auto_bank=None):
+                     include_dem=True, include_ortho=True, auto_bank=None,
+                     overlays=None):
     """Render the orthomosaic and DEM fly-throughs. Returns the video paths."""
     run = Path(run).expanduser()
     out = Path(out) if out else run / "products"
@@ -1396,6 +1607,8 @@ def build_flythrough(run, out=None, seconds=24.0, size=MOVIE_SIZE, log=print, pr
         shots = [] if saved.get("auto") else saved.get("shots")
         if auto_bank is None:
             auto_bank = saved.get("auto_bank", True)
+        if overlays is None:
+            overlays = saved.get("overlays")
         filled = saved.get("filled", filled)
         landscape = saved.get("landscape", landscape)
         seconds = saved.get("seconds", seconds)
@@ -1409,13 +1622,17 @@ def build_flythrough(run, out=None, seconds=24.0, size=MOVIE_SIZE, log=print, pr
             jobs.append(job)
     if not jobs:
         raise ValueError("Choose the ortho movie, the DEM movie, or both.")
-    exaggeration = scene["exaggeration"]
     frames = max(2, round(seconds * FPS))
     eyes, aims, fovs, banks = flight_path(
         scene, frames, shots, auto_bank=True if auto_bank is None else bool(auto_bank),
         seconds=seconds, aspect=width / height)
     log(f"Flying {len(shots)} user shots" if shots else "Flying the automatic camera path")
-    note = f"{run.name}  |  " + ("true scale" if exaggeration == 1 else f"heights {exaggeration:g}x")
+    overlays = overlay_settings(overlays)
+    wanted = [key for key in OVERLAY_TEXT if key in overlays["show"]]
+    facts = survey_facts(run) if any(key not in overlays["text"] for key in wanted) else {}
+    for key in wanted:
+        if not (overlays["text"].get(key) or facts.get(key)):
+            log(f"{dict(OVERLAYS)[key]} was not found for this run, so that overlay is left out")
 
     written = []
     total = frames * len(jobs)
@@ -1425,7 +1642,7 @@ def build_flythrough(run, out=None, seconds=24.0, size=MOVIE_SIZE, log=print, pr
         suffix = "_high" if high else ""
         target = out / f"flythrough_{key}{suffix}.mp4"
         log(f"Rendering {target.name} at {width}×{height}")
-        overlay = Overlay(label_text, note, width, height)
+        overlay = Overlay(width, height, overlays, scene, (key, label_text, terrain), facts)
         video = Video(target, width, height, crf=16 if high else 20)
         still = None
         try:
@@ -1471,6 +1688,9 @@ def main():
                         help="ignore a saved user path and use the automatic camera path")
     parser.add_argument("--no-bank", action="store_true",
                         help="keep the camera level through turns")
+    parser.add_argument("--overlays", metavar="LIST",
+                        help="comma-separated overlays to draw: "
+                             + ", ".join(key for key, _ in OVERLAYS) + ", all, or none")
     parser.add_argument("--ortho-only", action="store_true",
                         help="write only the ortho movie")
     parser.add_argument("--dem-only", action="store_true",
@@ -1482,6 +1702,16 @@ def main():
             raise ValueError
     except ValueError:
         parser.error("--size should look like 1920x1080")
+    overlays = None
+    if args.overlays is not None:
+        keys = [key for key, _ in OVERLAYS]
+        chosen = [k.strip().lower() for k in args.overlays.split(",") if k.strip()]
+        chosen = keys if chosen == ["all"] else [] if chosen == ["none"] else chosen
+        unknown = [k for k in chosen if k not in keys]
+        if unknown:
+            parser.error(f"unknown overlay {unknown[0]}; choose from {', '.join(keys)}")
+        saved = load_path(Path(args.run).expanduser()) or {}
+        overlays = {"show": chosen, "text": overlay_settings(saved.get("overlays"))["text"]}
     try:
         if args.high:
             size = HIGH_SIZE
@@ -1491,7 +1721,7 @@ def main():
                          filled=not args.unfilled, landscape=args.landscape,
                          shots=[] if args.auto_path else None, high=args.high,
                          include_ortho=not args.dem_only, include_dem=not args.ortho_only,
-                         auto_bank=False if args.no_bank else None)
+                         auto_bank=False if args.no_bank else None, overlays=overlays)
     except (FileNotFoundError, ValueError, RuntimeError) as error:
         parser.error(str(error))
 

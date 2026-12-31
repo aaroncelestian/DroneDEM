@@ -192,7 +192,6 @@ python reconstruction_runner.py lidar full --download
   This updates the comparison maps. It does not rebuild the drone DEM.
 - Click **Clean ortho** to even out the brightness and colour seams between images and fill
   gaps in the ortho. The original is kept
-- Select a movie in the list and click **Play movie** to watch it
 
 #### 6 Fly-through
 - Open the **Fly-through** tab. The scene loads by itself. **Scene setup** at the top right
@@ -231,6 +230,10 @@ python reconstruction_runner.py lidar full --download
   with the same camera path, length and resolution
 - Choose **8K** beside the movie length to write the highest-resolution movie with that same
   survey texture. **Play** opens either movie
+- Click **Overlays...** beside **Movie** to choose what is drawn on the movie: image type with
+  ground resolution and vertical exaggeration, a compass, the camera's latitude, longitude and
+  altitude, the project name, the drone model and the imaging date. The last three are filled
+  in from the project and its images, and you can edit them
 - Click **Export** to save preview pictures, full-resolution pictures and GIS files to a folder
   you choose. File > Export maps does the same thing
 - Hover a Maps button to see what it does
@@ -247,6 +250,7 @@ python import_lidar.py ~/DroneDEM_runs/full --download
 python landscape.py ~/DroneDEM_runs/full --elevation usgs_1m.tif --imagery naip_tiles/
 python landscape.py ~/DroneDEM_runs/full --reset both
 python flythrough.py ~/DroneDEM_runs/full
+python flythrough.py ~/DroneDEM_runs/full --overlays compass,position,date
 python flythrough.py ~/DroneDEM_runs/full --auto-path --no-bank
 python reconstruction_runner.py flythrough full
 python ortho_clean.py ~/DroneDEM_runs/full --gap 100

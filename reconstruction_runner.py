@@ -241,19 +241,6 @@ PRODUCT_TABLES = (
 )
 
 
-PRODUCT_VIDEOS = (
-    ("Ortho fly-through", "products/flythrough_orthomosaic.mp4"),
-    ("DEM fly-through", "products/flythrough_dem.mp4"),
-)
-
-
-def product_videos(project: Path) -> list:
-    """Existing fly-through videos in a run folder, as (label, path) pairs."""
-    project = Path(project)
-    return [(label, project / relative) for label, relative in PRODUCT_VIDEOS
-            if (project / relative).exists()]
-
-
 def product_tables(project: Path) -> list:
     """Existing tables and logs in a run folder, as (label, path) pairs."""
     project = Path(project)

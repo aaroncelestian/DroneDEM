@@ -99,7 +99,7 @@ elevation and imagery files, and its <b>Help</b> explains how to download 3DEP d
 The movie drapes the survey ortho at its own resolution.
 Leave <b>Also export DEM movie</b> on to write a matching DEM fly-through
 with the same camera path.
-Choose <b>8K</b> beside the movie length for the highest resolution. <b>Play</b> opens either movie.
+Choose <b>8K</b> beside the movie length for the highest resolution. <b>Play</b> opens either movie. <b>Overlays...</b> chooses the labels, compass and camera position drawn on the movie.
 <b>Show log</b> in the status bar brings back the processing log.</p>
 
 <h3>Accuracy</h3>

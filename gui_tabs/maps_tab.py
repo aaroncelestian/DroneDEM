@@ -189,7 +189,6 @@ SECTIONS = (
     "Terrain products",
     "High resolution",
     "Checks and comparison",
-    "Movies",
     "Tables and logs",
 )
 
@@ -215,8 +214,6 @@ MAP_SECTIONS = {
 
 def section_of(kind, label):
     """Name of the list section a product belongs in."""
-    if kind == "video":
-        return "Movies"
     if kind == "table":
         return "Tables and logs"
     if "high-resolution" in label.lower():
@@ -441,15 +438,6 @@ class MapsTab(QWidget):
         self.stack.addWidget(self.preview)
         self.stack.addWidget(self.table)
         self.stack.addWidget(self.log_view)
-        self.video_page = QWidget()
-        video_layout = QVBoxLayout(self.video_page)
-        video_layout.setContentsMargins(0, 0, 0, 0)
-        self.video_still = ZoomPanView(placeholder="Fly-through preview")
-        video_layout.addWidget(self.video_still, 1)
-        self.play_btn = make_primary(QPushButton("Play movie"))
-        self.play_btn.clicked.connect(self.play_video)
-        video_layout.addWidget(self.play_btn, 0, Qt.AlignLeft)
-        self.stack.addWidget(self.video_page)
         splitter.addWidget(self.stack)
         splitter.setSizes([250, 700])
         splitter.setStretchFactor(1, 1)
@@ -544,9 +532,7 @@ class MapsTab(QWidget):
             previous = self.items[self.map_list.currentRow()][2]
         maps = runner.product_maps(folder) if folder.is_dir() else []
         tables = runner.product_tables(folder) if folder.is_dir() else []
-        videos = runner.product_videos(folder) if folder.is_dir() else []
         self.items = [("map", label, path) for label, path in maps]
-        self.items.extend(("video", label, path) for label, path in videos)
         self.items.extend(("table", label, path) for label, path in tables)
         order = list(MAP_SECTIONS)
         self.items.sort(key=lambda item: (SECTIONS.index(section_of(item[0], item[1])),
@@ -572,11 +558,7 @@ class MapsTab(QWidget):
         self.open_btn.setEnabled(folder.is_dir())
         if ready:
             extra = " Build is still running; new files appear here as they are written." if self.watching else ""
-            counts = [f"{len(maps)} maps"]
-            if videos:
-                counts.append(f"{len(videos)} movies")
-            counts.append(f"{len(tables)} tables")
-            self.status_label.setText(f"{', '.join(counts)} in {folder.name}.{extra}")
+            self.status_label.setText(f"{len(maps)} maps, {len(tables)} tables in {folder.name}.{extra}")
             row = 0
             if previous:
                 for index, (_, _, path) in enumerate(self.items):
@@ -619,15 +601,6 @@ class MapsTab(QWidget):
                 fit = (not keep_view) or previous_path != path or self.preview.image_size() is None
                 self.preview.set_pixmap(pixmap, fit=fit)
             self.stack.setCurrentWidget(self.preview)
-            return
-        if kind == "video":
-            self.stack.setCurrentWidget(self.video_page)
-            pixmap = QPixmap(str(path.with_suffix(".jpg")))
-            if pixmap.isNull():
-                self.video_still.show_message(path.name)
-            else:
-                self.video_still.set_pixmap(pixmap, fit=True)
-            self.play_btn.setToolTip(f"Open {path.name} in your movie player.")
             return
         headers, content = load_table(path)
         if headers is None:
@@ -780,11 +753,6 @@ class MapsTab(QWidget):
         self.progress_updated.emit(percent, text)
         if not getattr(self.worker, "should_stop", False):
             self.status_label.setText(f"{text}... {percent}%")
-
-    def play_video(self):
-        row = self.map_list.currentRow()
-        if 0 <= row < len(self.items) and self.items[row][0] == "video":
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.items[row][2])))
 
     def add_profiles(self):
         folder = self.run_folder()
