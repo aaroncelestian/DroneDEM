@@ -27,7 +27,8 @@ _reexec_project_venv()
 
 from PySide6.QtWidgets import (QApplication, QMainWindow, QTabWidget, QVBoxLayout, 
                                QHBoxLayout, QWidget, QLabel, QProgressBar, QTextEdit,
-                               QMenuBar, QStatusBar, QSplitter, QFrame, QMessageBox)
+                               QMenuBar, QStatusBar, QSplitter, QFrame, QMessageBox,
+                               QToolButton)
 from PySide6.QtCore import Qt, QThread, QTimer, Signal, QSettings
 from PySide6.QtGui import QIcon, QFont, QPixmap, QAction
 from flythrough_gl import prepare_app_format
@@ -84,6 +85,9 @@ class DroneDEMMainWindow(QMainWindow):
         
         # Create log panel
         log_panel = self.create_log_panel()
+        self.log_panel = log_panel
+        # The Fly-through tab starts with the log hidden to give the 3D views more room.
+        self.log_shown = {"fly": False, "other": True}
         
         # Add to splitter
         splitter.addWidget(self.tab_widget)
@@ -155,11 +159,6 @@ class DroneDEMMainWindow(QMainWindow):
         log_header.setFont(QFont("Arial", 10, QFont.Bold))
         log_layout.addWidget(log_header)
         
-        # Progress bar
-        self.progress_bar = QProgressBar()
-        self.progress_bar.setVisible(False)
-        log_layout.addWidget(self.progress_bar)
-        
         # Log text area
         self.log_text = QTextEdit()
         self.log_text.setReadOnly(True)
@@ -208,6 +207,13 @@ class DroneDEMMainWindow(QMainWindow):
         # Tools menu
         tools_menu = menubar.addMenu("Tools")
         
+        self.log_action = QAction("Show Log", self)
+        self.log_action.setCheckable(True)
+        self.log_action.setChecked(True)
+        self.log_action.setShortcut("Ctrl+L")
+        self.log_action.toggled.connect(self.toggle_log)
+        tools_menu.addAction(self.log_action)
+
         clear_log_action = QAction("Clear Log", self)
         clear_log_action.triggered.connect(self.clear_log)
         tools_menu.addAction(clear_log_action)
@@ -248,6 +254,20 @@ class DroneDEMMainWindow(QMainWindow):
         # Status label
         self.status_label = QLabel("Ready")
         self.status_bar.addWidget(self.status_label)
+
+        # Progress lives here so it stays visible while the log is hidden.
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setFixedSize(180, 16)
+        self.progress_bar.setVisible(False)
+        self.status_bar.addWidget(self.progress_bar)
+
+        self.log_button = QToolButton()
+        self.log_button.setAutoRaise(True)
+        self.log_button.clicked.connect(self.log_action.toggle)
+        self.log_button.setToolTip("Show or hide the processing log")
+        self.status_bar.addPermanentWidget(self.log_button)
+        self.tab_widget.currentChanged.connect(self.sync_log)
+        self.sync_log()
         
         # Project label
         self.project_label = QLabel("No project loaded")
@@ -325,6 +345,22 @@ class DroneDEMMainWindow(QMainWindow):
             self.progress_bar.setVisible(False)
             self.status_label.setText("Ready")
     
+    def _log_key(self):
+        return "fly" if self.tab_widget.currentWidget() is self.fly_tab else "other"
+
+    def toggle_log(self, shown):
+        """Show or hide the processing log for the current kind of tab."""
+        self.log_shown[self._log_key()] = bool(shown)
+        self.sync_log()
+
+    def sync_log(self, *_):
+        shown = self.log_shown[self._log_key()]
+        self.log_panel.setVisible(shown)
+        self.log_action.blockSignals(True)
+        self.log_action.setChecked(shown)
+        self.log_action.blockSignals(False)
+        self.log_button.setText("Hide log" if shown else "Show log")
+
     def clear_log(self):
         """Clear the processing log"""
         self.log_text.clear()

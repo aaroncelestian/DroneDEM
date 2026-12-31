@@ -51,9 +51,19 @@ SKY_FRAGMENT = """
 in vec2 vUv;
 uniform vec3 skyTop;
 uniform vec3 skyHorizon;
+uniform vec3 rayForward;
+uniform vec3 rayRight;
+uniform vec3 rayUp;
+uniform float useRay;
 out vec4 frag;
 void main() {
     float t = clamp(vUv.y, 0.0, 1.0);
+    if (useRay > 0.5) {
+        // Shade by height above the horizon, so the sky tilts with the camera.
+        vec2 d = vUv * 2.0 - 1.0;
+        vec3 ray = normalize(rayForward + d.x * rayRight + d.y * rayUp);
+        t = sqrt(clamp(ray.z / 0.45, 0.0, 1.0));
+    }
     frag = vec4(mix(skyHorizon, skyTop, t) / 255.0, 1.0);
 }
 """
@@ -185,6 +195,7 @@ class TerrainGLView(QOpenGLWidget):
         self.eye = np.array([0.0, 0.0, 100.0])
         self.aim = np.array([0.0, 1.0, 0.0])
         self.fov = 58.0
+        self.bank = 0.0
 
     def available(self):
         return self._error is None
@@ -194,10 +205,11 @@ class TerrainGLView(QOpenGLWidget):
         self._pending = mesh_from_terrain(terrain)
         self.update()
 
-    def set_camera(self, eye, aim, fov):
+    def set_camera(self, eye, aim, fov, bank=0.0):
         self.eye = np.asarray(eye, np.float64)
         self.aim = np.asarray(aim, np.float64)
         self.fov = float(fov)
+        self.bank = float(bank)
         self.update()
 
     def show_frame(self, frame, smooth=True):
@@ -317,6 +329,13 @@ class TerrainGLView(QOpenGLWidget):
         self._sky.bind()
         self._sky.setUniformValue("skyTop", 92.0, 138.0, 190.0)
         self._sky.setUniformValue("skyHorizon", 214.0, 224.0, 232.0)
+        self._sky.setUniformValue1f("useRay", 0.0 if self._mesh is None else 1.0)
+        if self._mesh is not None:
+            forward, right, up = self._axes()
+            half = math.tan(math.radians(self.fov) / 2.0)
+            self._sky.setUniformValue("rayForward", QVector3D(*map(float, forward)))
+            self._sky.setUniformValue("rayRight", QVector3D(*map(float, right * half)))
+            self._sky.setUniformValue("rayUp", QVector3D(*map(float, up * half * height / width)))
         self._sky_vao.bind()
         self._gl.glDrawArrays(GL_TRIANGLES, 0, 3)
         self._sky_vao.release()
@@ -339,11 +358,15 @@ class TerrainGLView(QOpenGLWidget):
         self._vao.release()
         self._terrain.release()
 
+    def _axes(self):
+        from flythrough import camera_axes
+        return camera_axes(self.eye, self.aim, self.bank)
+
     def _mvp(self, aspect):
         eye = QVector3D(*map(float, self.eye))
         aim = QVector3D(*map(float, self.aim))
         view = QMatrix4x4()
-        view.lookAt(eye, aim, QVector3D(0.0, 0.0, 1.0))
+        view.lookAt(eye, aim, QVector3D(*map(float, self._axes()[2])))
         half = math.tan(math.radians(self.fov) / 2.0)
         vfov = math.degrees(2.0 * math.atan(half / max(aspect, 1e-3)))
         proj = QMatrix4x4()
@@ -376,7 +399,7 @@ class TerrainGLView(QOpenGLWidget):
 
     def keyPressEvent(self, event):
         key = event.key()
-        if key in (Qt.Key_1, Qt.Key_2, Qt.Key_3, Qt.Key_4):
+        if key in (Qt.Key_1, Qt.Key_2, Qt.Key_3, Qt.Key_4, Qt.Key_5):
             self.mode_key.emit(int(event.text() or (key - Qt.Key_0)))
             return
         super().keyPressEvent(event)

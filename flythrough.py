@@ -6,7 +6,8 @@ Usage: python flythrough.py [run folder] [--seconds 24] [--size 1920x1080] [--ou
        (default: ~/DroneDEM_runs/full)
 
 The camera path, height exaggeration and framing are chosen from the survey itself,
-unless results/flythrough_path.json holds shots from the Fly-through tab.
+unless results/flythrough_path.json holds manual shots from the Fly-through tab.
+The camera banks gently into turns; --no-bank keeps it level.
 Both videos follow the same path, so they can be compared side by side.
 
 A run writes to <run folder>/products:
@@ -44,12 +45,15 @@ from surface_products import _nearest_fill
 
 GEOMETRY_CELLS = 1600     # longest side of the terrain grid
 TEXTURE_CELLS = 4096      # longest side of the imagery draped on it
+IMPORTED_TEXTURE_CELLS = 6144  # longest side of the texture when an imported layer is used
 MAX_SURVEY_CELLS = 20000  # longest side of the movie survey texture
 MARGIN = 0.6              # surrounding ground added on each side, as a share of the survey
 LANDSCAPE_MARGIN = 1.5    # wider surround when USGS lidar and imagery fill the gaps
 PATH_FILE = "flythrough_path.json"
 FPS = 30
 FOV = 58.0                # horizontal field of view in degrees
+MAX_BANK = 45.0           # steepest bank a shot can hold, in degrees
+AUTO_BANK = 14.0          # steepest bank added automatically in turns, in degrees
 MOVIE_SIZE = (1920, 1080)
 HIGH_SIZE = (7680, 4320)  # 8K, the largest even frame the encoder writes here
 SKY_TOP = np.array([92, 138, 190], np.float32)
@@ -237,15 +241,19 @@ def _clean_mask(valid):
     return keep[parts]
 
 
-def _fill_surface(z, valid, reference):
+def _fill_surface(z, valid, reference, imported=False):
     """Extend the measured surface into a continuous surrounding terrain."""
     measured = np.where(valid, z, np.nan)
     size = max(z.shape) / (1 + 2 * MARGIN)
     distance = distance_transform_edt(~valid)
-    if reference is not None and np.isfinite(reference[valid]).mean() > 0.5:
+    shared = np.isfinite(reference[valid]).mean() if reference is not None else 0.0
+    if shared > 0.5 or (imported and reference is not None and np.isfinite(reference).any()):
         ref = _nearest_fill(reference)
-        offset = np.where(valid, measured - ref, np.nan)
-        offset = _blur(_nearest_fill(offset), size / 25)
+        if shared > 0.02:
+            offset = np.where(valid & np.isfinite(reference), measured - ref, np.nan)
+            offset = _blur(_nearest_fill(offset), size / 25)
+        else:
+            offset = 0.0
         background = ref + offset
         # Away from the survey, settle into a smooth plain so the reference's edges vanish.
         plain = _blur(background, size / 10)
@@ -568,6 +576,23 @@ def _shade_frame(buffer, packed, offsets, shapes, placement, light, visibility, 
     return frame
 
 
+def camera_axes(eye, target, bank=0.0):
+    """Forward, right and up directions of a camera.
+
+    `bank` rolls the camera about its line of sight, in degrees. A positive
+    bank lowers the right wing, as in a right turn.
+    """
+    forward = np.asarray(target, np.float64) - np.asarray(eye, np.float64)
+    forward /= np.linalg.norm(forward)
+    right = np.cross(forward, [0.0, 0.0, 1.0])
+    right /= np.linalg.norm(right)
+    up = np.cross(right, forward)
+    if bank:
+        c, s = math.cos(math.radians(bank)), math.sin(math.radians(bank))
+        right, up = right * c - up * s, up * c + right * s
+    return forward, right, up
+
+
 class Terrain:
     """A height grid with draped imagery that can be drawn from any camera."""
 
@@ -594,13 +619,9 @@ class Terrain:
             self.fine_weight = np.ascontiguousarray(fine_weight, np.float32)
             self.use_fine = 1
 
-    def render(self, eye, target, width, height, fov=FOV):
+    def render(self, eye, target, width, height, fov=FOV, bank=0.0):
         eye = np.asarray(eye, np.float64)
-        forward = np.asarray(target, np.float64) - eye
-        forward /= np.linalg.norm(forward)
-        right = np.cross(forward, [0.0, 0.0, 1.0])
-        right /= np.linalg.norm(right)
-        up = np.cross(right, forward)
+        forward, right, up = camera_axes(eye, target, float(bank))
         focal = (width / 2) / math.tan(math.radians(float(fov)) / 2)
         screen = _project(self.z, self.cell, eye, right, up, forward, focal, width, height)
         band = 16
@@ -789,7 +810,7 @@ class Overlay:
         self.colour = rgba[self.box][..., :3]
         self.alpha = rgba[self.box][..., 3:] / 255
 
-    def draw(self, frame, eye, aim):
+    def draw(self, frame, eye, aim, bank=0.0):
         region = frame[self.box].astype(np.float32)
         frame[self.box] = (region * (1 - self.alpha) + self.colour * self.alpha).astype(np.uint8)
         look = np.asarray(aim[:2]) - np.asarray(eye[:2])
@@ -798,6 +819,10 @@ class Overlay:
         cx, cy, radius = int(self.width - 56 * u), int(58 * u), int(34 * u)
         cv2.circle(frame, (cx, cy), radius, (30, 34, 38), -1, cv2.LINE_AA)
         nx, ny = -math.sin(angle), -math.cos(angle)
+        if bank:
+            # Turn the arrow with the tilted view.
+            c, s = math.cos(math.radians(bank)), math.sin(math.radians(bank))
+            nx, ny = nx * c + ny * s, ny * c - nx * s
         tip = (int(cx + nx * radius * 0.2), int(cy + ny * radius * 0.2))
         tail = (int(cx - nx * radius * 0.7), int(cy - ny * radius * 0.7))
         cv2.arrowedLine(frame, tail, tip, (255, 255, 255), max(1, round(3 * u)), cv2.LINE_AA,
@@ -876,11 +901,14 @@ def load_path(run):
         data = json.loads(path.read_text())
     except (OSError, ValueError):
         return None
+    if not isinstance(data, dict):
+        return None
     shots = data.get("shots") or []
-    return data if shots else None
+    return data if shots or "auto" in data else None
 
 
-def save_path(run, shots, filled=True, landscape=True, seconds=24.0, include_dem=True):
+def save_path(run, shots, filled=True, landscape=True, seconds=24.0, include_dem=True,
+              auto=False, auto_bank=True):
     path = path_file(run)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({
@@ -888,12 +916,14 @@ def save_path(run, shots, filled=True, landscape=True, seconds=24.0, include_dem
         "landscape": bool(landscape),
         "seconds": float(seconds),
         "include_dem": bool(include_dem),
+        "auto": bool(auto),
+        "auto_bank": bool(auto_bank),
         "shots": shots,
     }, indent=2))
     return path
 
 
-def shot_from_camera(eye, aim, scene):
+def shot_from_camera(eye, aim, scene, fov=FOV, bank=0.0):
     """Turn a renderer camera into a saved shot in survey coordinates."""
     look = np.asarray(aim, np.float64) - np.asarray(eye, np.float64)
     heading = math.degrees(math.atan2(look[0], look[1])) % 360.0
@@ -904,7 +934,8 @@ def shot_from_camera(eye, aim, scene):
         "elevation": float(eye[2] / scene["exaggeration"] + scene["floor"]),
         "heading": float(heading),
         "pitch": float(np.clip(pitch, 5.0, 85.0)),
-        "fov": 58.0,
+        "fov": float(fov),
+        "bank": float(bank),
     }
 
 
@@ -939,36 +970,8 @@ def default_shot(scene):
         "heading": float(heading),
         "pitch": 32.0,
         "fov": 58.0,
+        "bank": 0.0,
     }
-
-
-SCENE_KINDS = (
-    ("overview", "Overview"),
-    ("lowfly", "Low fly"),
-    ("surveyor", "Surveyor"),
-    ("dramatic", "Dramatic"),
-    ("blimp", "Blimp"),
-    ("feature", "Feature"),
-)
-
-
-def _ground_elevation(scene, xy):
-    height = float(_ground(scene["path_z"], scene["cell"], xy)[0])
-    return height / scene["exaggeration"] + scene["floor"]
-
-
-def _look_heading(origin, target):
-    delta = np.asarray(target, np.float64) - np.asarray(origin, np.float64)
-    if float(np.hypot(delta[0], delta[1])) < 1e-6:
-        return 0.0
-    return math.degrees(math.atan2(delta[0], delta[1])) % 360.0
-
-
-def _along_across(scene):
-    yaw = float(scene["heading"])
-    along = np.array([math.cos(yaw), math.sin(yaw)])
-    across = np.array([-along[1], along[0]])
-    return along, across
 
 
 def _metrics(scene):
@@ -999,115 +1002,13 @@ def _clamp_xy(scene, xy):
     ], np.float64)
 
 
-def _make_shot(scene, xy, height, heading, pitch, fov=58.0):
-    xy = _clamp_xy(scene, xy)
-    return {
-        "easting": float(xy[0] + scene["west"]),
-        "northing": float(xy[1] + scene["south"]),
-        "elevation": float(_ground_elevation(scene, xy) + height),
-        "heading": float(heading % 360.0),
-        "pitch": float(np.clip(pitch, 5.0, 85.0)),
-        "fov": float(fov),
-    }
-
-
-def cinematic_shots(scene, kind, features=None):
-    """Build a ready-made set of camera shots for one named scene.
-
-    Distances follow the survey length, width and relief, then stay inside the
-    loaded terrain so the same scenes work on small, large, flat or steep sites.
-    """
-    kind = str(kind)
-    centre = np.asarray(scene["centre"], np.float64)
-    span, length, breadth, relief = _metrics(scene)
-    along, across = _along_across(scene)
-    axis = yaw_to_heading(scene["heading"])
-    diag = math.hypot(length, breadth)
-    reach = max(_max_radius(scene), 10.0)
-
-    if kind == "overview":
-        radius = min(0.52 * diag, 0.90 * reach)
-        height = max(relief + 25.0, 0.14 * diag)
-        shots = []
-        for index in range(8):
-            theta = 2.0 * math.pi * index / 8.0
-            xy = centre + radius * np.array([math.sin(theta), math.cos(theta)])
-            shots.append(_make_shot(scene, xy, height, _look_heading(xy, centre), 36.0, 56.0))
-        return shots
-
-    if kind == "lowfly":
-        height = max(8.0, min(35.0, 8.0 + 0.18 * relief))
-        shots = []
-        offset = 0.04 * breadth
-        look_ahead = max(25.0, 0.18 * length)
-        for step in np.linspace(-0.46 * length, 0.46 * length, 6):
-            xy = centre + along * step + across * offset
-            look = xy + along * look_ahead
-            shots.append(_make_shot(scene, xy, height, _look_heading(xy, look), 16.0, 64.0))
-        return shots
-
-    if kind == "surveyor":
-        height = float(np.clip(0.06 * breadth + 0.25 * relief, 22.0, 180.0))
-        shots = []
-        for step in np.linspace(-0.42 * length, 0.42 * length, 5):
-            xy = centre + along * step
-            shots.append(_make_shot(scene, xy, height, axis, 58.0, 52.0))
-        return shots
-
-    if kind == "dramatic":
-        high = max(relief + 20.0, 0.12 * diag)
-        mid = max(12.0, 0.35 * relief)
-        low = max(8.0, min(28.0, 8.0 + 0.15 * relief))
-        start = centre - along * 0.52 * length + across * 0.22 * breadth
-        drop = centre - along * 0.22 * length + across * 0.08 * breadth
-        skim = centre + along * 0.08 * length - across * 0.05 * breadth
-        rise = centre + along * 0.36 * length + across * 0.18 * breadth
-        finish = centre + along * 0.06 * length - across * min(0.38 * breadth, 0.80 * reach)
-        return [
-            _make_shot(scene, start, high, _look_heading(start, centre), 28.0, 50.0),
-            _make_shot(scene, drop, mid, _look_heading(drop, centre + along * 0.2 * length), 18.0, 62.0),
-            _make_shot(scene, skim, low, axis, 14.0, 68.0),
-            _make_shot(scene, rise, mid, _look_heading(rise, centre), 32.0, 58.0),
-            _make_shot(scene, finish, high, _look_heading(finish, centre), 36.0, 54.0),
-        ]
-
-    if kind == "blimp":
-        height = float(np.clip(0.18 * diag + relief, 50.0, 600.0))
-        shots = []
-        for step in np.linspace(-0.28 * length, 0.28 * length, 4):
-            xy = centre + along * step - across * 0.05 * breadth
-            shots.append(_make_shot(scene, xy, height, axis, 74.0, 48.0))
-        return shots
-
-    if kind == "feature":
-        chosen = [item for item in (features or []) if "x" in item and "y" in item]
-        if not chosen:
-            raise ValueError("Place features on the Maps tab, then choose the ones to fly past.")
-        points = [np.array([item["x"] - scene["west"], item["y"] - scene["south"]], np.float64)
-                  for item in chosen]
-        if len(points) > 1:
-            gaps = [float(np.linalg.norm(points[i] - points[i - 1])) for i in range(1, len(points))]
-            spacing = float(np.median(gaps))
-        else:
-            spacing = max(20.0, 0.08 * span)
-        stand = float(np.clip(0.40 * spacing, 10.0, 80.0))
-        height = max(8.0, min(40.0, 8.0 + 0.20 * relief))
-        shots = []
-        first = points[0]
-        approach = first - along * max(stand * 2.5, 25.0) + across * stand
-        shots.append(_make_shot(scene, approach, max(height * 1.6, 16.0),
-                                _look_heading(approach, first), 34.0, 56.0))
-        for index, target in enumerate(points):
-            side = across if index % 2 == 0 else -across
-            stand_xy = target - along * 0.35 * stand + side * stand
-            shots.append(_make_shot(scene, stand_xy, height, _look_heading(stand_xy, target), 26.0, 50.0))
-        last = points[-1]
-        leave = last + along * max(stand * 2.0, 20.0) + across * stand
-        shots.append(_make_shot(scene, leave, max(height * 1.4, 14.0),
-                                _look_heading(leave, last), 32.0, 56.0))
-        return shots
-
-    raise ValueError(f"Unknown scene: {kind}")
+def _shot_timing(eyes, frames):
+    """Where each shot falls along the path, and where each frame samples it."""
+    step = np.linalg.norm(np.diff(eyes, axis=0), axis=1)
+    distance = np.concatenate([[0.0], np.cumsum(np.maximum(step, 1.0))])
+    t = np.linspace(0.0, 1.0, frames)
+    eased = 0.35 * (t * t * (3 - 2 * t)) + 0.65 * t
+    return distance, eased * distance[-1]
 
 
 def path_from_shots(shots, scene, frames):
@@ -1119,20 +1020,10 @@ def path_from_shots(shots, scene, frames):
         fov = np.full(frames, float(shots[0].get("fov", FOV)))
         return np.repeat(eye[None, :], frames, axis=0), np.repeat(aim[None, :], frames, axis=0), fov
 
-    eyes = []
-    aims = []
-    for shot in shots:
-        eye, aim = camera_from_shot(shot, scene)
-        eyes.append(eye)
-        aims.append(aim)
-    eyes = np.asarray(eyes, np.float64)
-    aims = np.asarray(aims, np.float64)
-    step = np.linalg.norm(np.diff(eyes, axis=0), axis=1)
-    distance = np.concatenate([[0.0], np.cumsum(np.maximum(step, 1.0))])
-    sample = np.linspace(0.0, distance[-1], frames)
-    eased = sample / distance[-1]
-    eased = 0.35 * (eased * eased * (3 - 2 * eased)) + 0.65 * eased
-    sample = eased * distance[-1]
+    cameras = [camera_from_shot(shot, scene) for shot in shots]
+    eyes = np.asarray([eye for eye, _ in cameras], np.float64)
+    aims = np.asarray([aim for _, aim in cameras], np.float64)
+    distance, sample = _shot_timing(eyes, frames)
     eye = np.column_stack([PchipInterpolator(distance, eyes[:, i])(sample) for i in range(3)])
     aim = np.column_stack([PchipInterpolator(distance, aims[:, i])(sample) for i in range(3)])
 
@@ -1148,6 +1039,81 @@ def path_from_shots(shots, scene, frames):
     return eye, aim, fov
 
 
+def shot_bank(shots, scene, frames):
+    """Bank angle for each frame, eased between the angles set on the shots."""
+    banks = np.clip([float(shot.get("bank", 0.0)) for shot in shots], -MAX_BANK, MAX_BANK)
+    if len(banks) == 1 or not banks.any():
+        return np.full(frames, banks[0])
+    eyes = np.asarray([camera_from_shot(shot, scene)[0] for shot in shots], np.float64)
+    distance, sample = _shot_timing(eyes, frames)
+    # Ease through each shot, then round off the changes in roll speed.
+    count = max(frames, 240)
+    _, fine = _shot_timing(eyes, count)
+    bank = PchipInterpolator(distance, banks)(fine)
+    gap = float(np.median(np.diff(distance))) / distance[-1] * count
+    bank = gaussian_filter1d(bank, max(0.5, min(count / 60, gap / 6)), mode="nearest")
+    return np.interp(np.linspace(0, 1, frames), np.linspace(0, 1, count), bank)
+
+
+def turn_bank(eyes, aims, limit=AUTO_BANK, seconds=24.0):
+    """Bank angle for each frame that leans the camera into its turns.
+
+    The angle follows how fast the view is turning. Smoothing spreads each
+    turn over time, so the camera rolls in ahead of the turn and rolls out
+    after it. The first and last frames are level.
+    """
+    frames = len(eyes)
+    if frames < 8:
+        return np.zeros(frames)
+    # Work on a fixed timeline so previews and movies bank alike.
+    count = 720
+    grid = np.linspace(0.0, 1.0, count)
+    t = np.linspace(0.0, 1.0, frames)
+    look = np.asarray(aims, np.float64) - np.asarray(eyes, np.float64)
+    heading = np.unwrap(np.arctan2(look[:, 0], look[:, 1]))
+    heading = np.interp(grid, t, np.degrees(heading))
+    flat = np.hypot(look[:, 0], look[:, 1]) / np.maximum(np.linalg.norm(look, axis=1), 1e-9)
+    flat = np.interp(grid, t, flat)
+
+    # Longer movies turn more slowly, so they bank a little less.
+    pace = 24.0 * math.sqrt(float(np.clip(seconds, 4.0, 240.0)) / 24.0)
+    per_second = count / pace
+    sigma = 0.9 * per_second
+    heading = gaussian_filter1d(heading, sigma * 0.6, mode="nearest", truncate=3.0)
+    rate = np.gradient(heading) * per_second
+    bank = limit * np.tanh(rate / 10.0)
+    bank *= _smoothstep((flat - 0.25) / 0.4)
+    bank = gaussian_filter1d(bank, sigma, mode="nearest", truncate=3.0)
+    edge = min(0.25, 2.5 / pace)
+    bank *= _smoothstep(grid / edge) * _smoothstep((1.0 - grid) / edge)
+    return np.interp(t, grid, bank)
+
+
+def auto_path(scene, frames, aspect=16 / 9):
+    """The automatic camera path, framed on the surveyed area."""
+    valid = scene.get("valid")
+    if valid is None:
+        valid = np.isfinite(scene["path_z"])
+    return camera_path(scene["path_z"], valid, scene["cell"], frames, aspect)
+
+
+def flight_path(scene, frames, shots=None, auto_bank=True, seconds=24.0, aspect=16 / 9):
+    """Eye, aim, field of view and bank for each frame.
+
+    Flies the given shots, or the automatic path when there are none.
+    """
+    if shots:
+        eyes, aims, fovs = path_from_shots(shots, scene, frames)
+        banks = shot_bank(shots, scene, frames)
+    else:
+        eyes, aims = auto_path(scene, frames, aspect)
+        fovs = np.full(frames, FOV)
+        banks = np.zeros(frames)
+    if auto_bank:
+        banks = banks + turn_bank(eyes, aims, seconds=seconds)
+    return eyes, aims, fovs, np.clip(banks, -MAX_BANK, MAX_BANK)
+
+
 def _landscape_rgb(path, grid):
     """Read surrounding aerial imagery onto a fly-through grid."""
     rgb = np.zeros((*grid["shape"], 3), np.float32)
@@ -1155,14 +1121,30 @@ def _landscape_rgb(path, grid):
     if path is None:
         return rgb, valid
     with rasterio.open(path) as src:
-        data = src.read([1, 2, 3] if src.count >= 3 else [1, 1, 1])
+        data = src.read([1, 2, 3] if src.count >= 3 else [1, 1, 1]).astype(np.float32)
+        resampling = Resampling.bilinear
+        if src.count == 4:
+            # Imported imagery carries its own coverage mask.
+            data[:, src.read(4) < 128] = np.nan
+            if abs(src.res[0]) < grid["cell"] * 0.7:
+                resampling = Resampling.average
         placed = np.full((3, *grid["shape"]), np.nan, np.float32)
-        reproject(data.astype(np.float32), placed, src_transform=src.transform, src_crs=src.crs,
+        reproject(data, placed, src_transform=src.transform, src_crs=src.crs,
                   dst_transform=grid["transform"], dst_crs=grid["crs"], dst_nodata=np.nan,
-                  resampling=Resampling.bilinear)
+                  resampling=resampling)
     known = np.isfinite(placed[0]) & (placed.max(axis=0) > 0)
     rgb[known] = np.moveaxis(placed, 0, -1)[known]
     return rgb, known
+
+
+def _imported_cells(path, grid, longest, preview):
+    """Texture size that keeps more of the detail in an imported layer."""
+    if preview:
+        return longest
+    with rasterio.open(path) as src:
+        native = abs(float(src.res[0]))
+    wanted = max(grid["width"], grid["height"]) / native
+    return int(np.clip(wanted, longest, max(longest, IMPORTED_TEXTURE_CELLS)))
 
 
 def _drape_landscape(rgb, seen, land_rgb, land_seen):
@@ -1250,14 +1232,18 @@ def prepare_scene(run, filled=True, landscape=True, preview=False, high=False, l
     reference = None
     land_image = None
     land_dem = None
+    imported_dem = imported_image = False
     if landscape:
         check()
         progress(3, "Loading the surrounding landscape")
-        from landscape import LandscapeError, ensure_landscape, landscape_bounds
+        from landscape import CUSTOM, LandscapeError, ensure_landscape, landscape_bounds
         try:
             land_dem, land_image = ensure_landscape(
                 run / "results", landscape_bounds(grid["survey"]), grid["crs"], log=log)
-            reference = _heights(land_dem, grid)
+            if land_dem is not None:
+                reference = _heights(land_dem, grid)
+                imported_dem = Path(land_dem).name == CUSTOM["elevation"]
+            imported_image = land_image is not None and Path(land_image).name == CUSTOM["imagery"]
         except LandscapeError as error:
             log(str(error))
     if reference is None and found["reference"]:
@@ -1267,7 +1253,7 @@ def prepare_scene(run, filled=True, landscape=True, preview=False, high=False, l
     dem_valid = _clean_mask(np.isfinite(dem))
     if dem_valid.sum() < 100:
         raise ValueError("This DEM has too little valid surface for a fly-through.")
-    dem_surface = _fill_surface(dem, dem_valid, reference)
+    dem_surface = _fill_surface(dem, dem_valid, reference, imported_dem)
 
     centre, along, length, breadth = survey_axes(dem_valid, dem_surface, cell)
     span = max(length, breadth)
@@ -1294,8 +1280,9 @@ def prepare_scene(run, filled=True, landscape=True, preview=False, high=False, l
         else:
             raw = _heights(surface_path, grid)
             surface_valid = _clean_mask(np.isfinite(raw))
-            surface = _fill_surface(raw, surface_valid, reference)
-        texture_grid = _grid(base, texture_cells, margin=margin if landscape else 0.0)
+            surface = _fill_surface(raw, surface_valid, reference, imported_dem)
+        cells = _imported_cells(land_image, grid, texture_cells, preview) if imported_image else texture_cells
+        texture_grid = _grid(base, cells, margin=margin if landscape else 0.0)
         rgb, seen = _imagery(found["ortho"], texture_grid)
         seen &= _on_texture(surface_valid, grid, texture_grid) > 0.5
         if landscape and land_image is not None:
@@ -1327,7 +1314,10 @@ def prepare_scene(run, filled=True, landscape=True, preview=False, high=False, l
         del rgb
     check()
     progress(8, "Shading the DEM")
-    dem_grid = _grid(base, max(400, texture_cells * 3 // 4), margin=margin if landscape else 0.0)
+    cells = max(400, texture_cells * 3 // 4)
+    if imported_dem:
+        cells = _imported_cells(land_dem, grid, cells, preview)
+    dem_grid = _grid(base, cells, margin=margin if landscape else 0.0)
     fine = _heights(base, dem_grid)
     fine_valid = np.isfinite(fine) & (_on_texture(dem_valid, grid, dem_grid) > 0.5)
     if landscape and land_dem is not None:
@@ -1347,9 +1337,9 @@ def prepare_scene(run, filled=True, landscape=True, preview=False, high=False, l
         dem_fine = _fine_dem_layer(
             base, grid, dem_surface, dem_valid, exaggeration,
             max(right - left, top - bottom), log)[:3]
+    shown = fine_valid if landscape else dem_valid
     jobs.append(("dem", title, Terrain(dem_z, cell, texture, _placement(grid, dem_grid), light,
-                                       surroundings(dem_valid if not landscape else fine_valid,
-                                                    cell, span), span,
+                                       surroundings(shown, cell, span), span,
                                        fine_texture=dem_fine[0], fine_placement=dem_fine[1],
                                        fine_weight=dem_fine[2])))
 
@@ -1367,26 +1357,28 @@ def prepare_scene(run, filled=True, landscape=True, preview=False, high=False, l
         "floor": floor,
         "exaggeration": exaggeration,
         "path_z": path_z,
+        "valid": dem_valid,
         "centre": centre,
         "heading": heading,
         "filled": filled,
         "landscape": landscape,
+        "imported": imported_dem or imported_image,
         "preview_job": jobs[0],
     }
     progress(10, "Scene ready")
     return scene
 
 
-def render_scene(scene, eye, aim, size=(960, 540), fov=FOV):
+def render_scene(scene, eye, aim, size=(960, 540), fov=FOV, bank=0.0):
     """Draw one preview frame from the prepared scene."""
     width, height = (int(v) // 2 * 2 for v in size)
     key, label_text, terrain = scene["preview_job"]
-    return terrain.render(eye, aim, width, height, fov=fov)
+    return terrain.render(eye, aim, width, height, fov=fov, bank=bank)
 
 
 def build_flythrough(run, out=None, seconds=24.0, size=MOVIE_SIZE, log=print, progress=None,
                      should_stop=None, filled=True, landscape=False, shots=None, high=False,
-                     include_dem=True, include_ortho=True):
+                     include_dem=True, include_ortho=True, auto_bank=None):
     """Render the orthomosaic and DEM fly-throughs. Returns the video paths."""
     run = Path(run).expanduser()
     out = Path(out) if out else run / "products"
@@ -1401,7 +1393,9 @@ def build_flythrough(run, out=None, seconds=24.0, size=MOVIE_SIZE, log=print, pr
 
     saved = load_path(run) if shots is None else None
     if shots is None and saved:
-        shots = saved.get("shots")
+        shots = [] if saved.get("auto") else saved.get("shots")
+        if auto_bank is None:
+            auto_bank = saved.get("auto_bank", True)
         filled = saved.get("filled", filled)
         landscape = saved.get("landscape", landscape)
         seconds = saved.get("seconds", seconds)
@@ -1417,13 +1411,10 @@ def build_flythrough(run, out=None, seconds=24.0, size=MOVIE_SIZE, log=print, pr
         raise ValueError("Choose the orthomosaic movie, the DEM movie, or both.")
     exaggeration = scene["exaggeration"]
     frames = max(2, round(seconds * FPS))
-    if shots:
-        eyes, aims, fovs = path_from_shots(shots, scene, frames)
-        log(f"Flying {len(shots)} user shots")
-    else:
-        eyes, aims = camera_path(scene["path_z"], np.isfinite(scene["path_z"]),
-                                 scene["cell"], frames, width / height)
-        fovs = np.full(frames, FOV)
+    eyes, aims, fovs, banks = flight_path(
+        scene, frames, shots, auto_bank=True if auto_bank is None else bool(auto_bank),
+        seconds=seconds, aspect=width / height)
+    log(f"Flying {len(shots)} user shots" if shots else "Flying the automatic camera path")
     note = f"{run.name}  |  " + ("true scale" if exaggeration == 1 else f"heights {exaggeration:g}x")
 
     written = []
@@ -1440,8 +1431,9 @@ def build_flythrough(run, out=None, seconds=24.0, size=MOVIE_SIZE, log=print, pr
         try:
             for i in range(frames):
                 check()
-                frame = overlay.draw(terrain.render(eyes[i], aims[i], width, height, fov=fovs[i]),
-                                     eyes[i], aims[i])
+                frame = overlay.draw(terrain.render(eyes[i], aims[i], width, height, fov=fovs[i],
+                                                    bank=banks[i]),
+                                     eyes[i], aims[i], bank=float(banks[i]))
                 fade = min(1.0, (i + 1) / (FPS / 2), (frames - i) / (FPS / 2))
                 if i == frames // 2:
                     still = frame.copy()
@@ -1474,9 +1466,11 @@ def main():
     parser.add_argument("--unfilled", action="store_true",
                         help="use the measured DEM and orthomosaic, without gap fill")
     parser.add_argument("--landscape", action="store_true",
-                        help="fill the surrounding land with USGS elevation and aerial imagery")
+                        help="fill the surrounding land with USGS or imported elevation and imagery")
     parser.add_argument("--auto-path", action="store_true",
                         help="ignore a saved user path and use the automatic camera path")
+    parser.add_argument("--no-bank", action="store_true",
+                        help="keep the camera level through turns")
     parser.add_argument("--ortho-only", action="store_true",
                         help="write only the orthomosaic movie")
     parser.add_argument("--dem-only", action="store_true",
@@ -1496,7 +1490,8 @@ def main():
         build_flythrough(args.run, args.out, args.seconds, size,
                          filled=not args.unfilled, landscape=args.landscape,
                          shots=[] if args.auto_path else None, high=args.high,
-                         include_ortho=not args.dem_only, include_dem=not args.ortho_only)
+                         include_ortho=not args.dem_only, include_dem=not args.ortho_only,
+                         auto_bank=False if args.no_bank else None)
     except (FileNotFoundError, ValueError, RuntimeError) as error:
         parser.error(str(error))
 

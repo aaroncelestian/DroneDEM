@@ -76,21 +76,27 @@ makes 3D videos of the orthomosaic and the DEM automatically. <b>Export</b>
 saves pictures and GIS files.</p>
 
 <h3>6 Fly-through</h3>
-<p>Load the finished run, then place camera shots. Press 1 for XY translation,
-2 for elevation, 3 for zoom or wide, and 4 for camera direction. Drag the preview
+<p>The finished run loads by itself. <b>Scene setup</b> at the top right holds the
+run folder and map options. <b>Automatic</b> plans one flight from the shape and
+slope of the survey. <b>Manual</b> flies through your own shots. Switching keeps those shots.
+In Manual, press 1 to move across the map,
+2 for height, 3 for zoom or wide, 4 to look around, and 5 to bank. Drag the preview
 to move the camera. The preview is drawn on the graphics card, so it stays live
-while you move. <b>Ready-made scene</b> can build Overview, Low fly, Surveyor,
-Dramatic, Blimp, or Feature shots. Feature uses the points placed on the Maps tab.
-The orthomosaic under the preview shows the 3D flight path, camera heights and headings while you place shots. Drag that map to rotate the overview.
-Ready-made scenes scale to the survey length, width and relief.
-<b>Use filled maps</b>
+while you move. <b>Update shot</b> replaces the selected shot with the current camera.
+<b>Bank into turns</b> leans the camera into each turn and rolls smoothly in and out.
+You can also set a <b>Bank</b> angle on each shot. Positive leans right and negative leans left.
+<b>Preview</b> plays the flight at movie speed.
+The orthomosaic under the preview shows the 3D flight path, camera heights and headings while you place shots. Drag that map to rotate the overview, and drag the divider above it to resize it.
+<b>Filled maps</b>
 is on by default. Gap-filled DEMs are written during the build. The cleaned
-orthomosaic is used when it exists. <b>Fill landscape</b> adds USGS elevation
-and aerial imagery around the survey. Add at least two shots, then make the movie.
+orthomosaic is used when it exists. <b>Landscape</b> adds USGS elevation
+and aerial imagery around the survey. <b>Import...</b> beside it lets you use your own
+elevation and imagery files, and its <b>Help</b> explains how to download 3DEP data. In Manual, add at least two shots, then make the movie.
 The movie drapes the survey orthomosaic at its own resolution.
-Leave <b>Also export the same DEM movie</b> on to write a matching DEM fly-through
+Leave <b>Also export DEM movie</b> on to write a matching DEM fly-through
 with the same camera path.
-<b>Export highest resolution</b> writes an 8K movie with that same survey texture.</p>
+Choose <b>8K</b> beside the movie length for the highest resolution. <b>Play</b> opens either movie.
+<b>Show log</b> in the status bar brings back the processing log.</p>
 
 <h3>Accuracy</h3>
 <p>Horizontal position follows the drone GPS and can be off by a metre or more.

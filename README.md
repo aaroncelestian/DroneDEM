@@ -124,7 +124,7 @@ DroneDEM/
 ├── ortho_clean.py               # Even out photo seams and fill gaps in the orthomosaic
 ├── flythrough.py                # Fly-through videos of the orthomosaic and DEM
 ├── flythrough_gl.py             # GPU preview for the Fly-through tab
-├── landscape.py                 # USGS elevation and aerial imagery around a survey
+├── landscape.py                 # Elevation and aerial imagery around a survey
 ├── gold_targets.py              # Gold assays, terrain and the drilling plan
 ├── _OldFiles/                   # Retired stitchers and tabs
 ├── requirements.txt             # Python dependencies
@@ -195,24 +195,37 @@ python reconstruction_runner.py lidar full --download
   **Play video** to watch it
 
 #### 6 Fly-through
-- Open the **Fly-through** tab and click **Load scene**
-- Leave **Use filled maps** on to use the gap-filled DEM. Those filled DEMs are written
+- Open the **Fly-through** tab. The scene loads by itself. **Scene setup** at the top right
+  holds the run folder, the map options and **Load scene**
+- Leave **Filled maps** on to use the gap-filled DEM. Those filled DEMs are written
   during the build. The cleaned orthomosaic is used when it exists
-- Leave **Fill landscape with USGS lidar and aerial imagery** on to drape USGS 3DEP
-  elevation and NAIP aerial photography around the survey
-- Press **1** for XY translation, **2** for elevation, **3** for zoom or wide, and **4** for
-  camera direction. Drag the preview to move the camera
+- Leave **Landscape** on to drape USGS 3DEP
+  elevation and NAIP aerial photography around the survey. Both download automatically
+  for each survey
+- Click **Import...** beside **Landscape** to use your own elevation or imagery files
+  instead. Choose one file, several tiles, or a folder. Gaps are filled from the automatic
+  download when possible, and **Use automatic** switches back. **Help** in that window
+  explains how to get data from [The National Map Downloader](https://apps.nationalmap.gov/downloader/)
+- Choose **Automatic** for one flight planned from the shape and slope of the survey. It opens
+  on the whole area, sweeps low along its length, then pulls back out
+- Choose **Manual** to fly through your own shots. Switching keeps those shots
+- In Manual, press **1** to move across the map, **2** for height, **3** for zoom or wide,
+  **4** to look around, and **5** to bank. Drag the preview to move the camera. **Camera**
+  holds the exact values, and **Update shot** replaces the selected shot with them
+- Leave **Bank into turns** on to lean the camera into each turn, rolling smoothly in and out.
+  Each manual shot can also hold its own **Bank** angle, positive to the right and negative
+  to the left. The camera eases between those angles
+- Click **Preview** to watch the flight at movie speed
+- The processing log is hidden on this tab. **Show log** in the status bar brings it back
 - The preview is drawn on the graphics card, so the camera stays live while you drag
-- Choose a ready-made scene: **Overview**, **Low fly**, **Surveyor**, **Dramatic**,
-  **Blimp**, or **Feature**. Feature flies past points placed on the Maps tab.
-  The scenes scale to the survey length, width and relief
-- The orthomosaic under the preview shows the 3D flight path, camera heights and headings while you place shots. Drag that map to rotate the overview
-- Click **Add shot** for each camera position, then **Make movie**. The movie
+- The orthomosaic under the preview shows the 3D flight path, camera heights and headings while you place shots. Drag that map to rotate the overview, and drag the divider above it to resize it
+- In Manual, click **Add shot** for each camera position. Then click **Make movie**. The movie
   drapes the survey orthomosaic at its own resolution, about 10 cm on a typical
   filled run
-- Leave **Also export the same DEM movie** on to write a matching DEM fly-through
+- Leave **Also export DEM movie** on to write a matching DEM fly-through
   with the same camera path, length and resolution
-- Click **Export highest resolution** to write an 8K movie with that same survey texture
+- Choose **8K** beside the movie length to write the highest-resolution movie with that same
+  survey texture. **Play** opens either movie
 - Click **Export** to save preview pictures, full-resolution pictures and GIS files to a folder
   you choose. File > Export Maps does the same thing
 - Hover a Maps button to see what it does
@@ -226,7 +239,10 @@ python reconstruction_runner.py export full --out ~/Desktop/full_maps
 python map_export.py ~/DroneDEM_runs/full --out ~/Desktop/full_maps --kind gis --map orthomosaic
 python import_lidar.py ~/DroneDEM_runs/full --file ~/Downloads/usgs_dem.tif
 python import_lidar.py ~/DroneDEM_runs/full --download
+python landscape.py ~/DroneDEM_runs/full --elevation usgs_1m.tif --imagery naip_tiles/
+python landscape.py ~/DroneDEM_runs/full --reset both
 python flythrough.py ~/DroneDEM_runs/full
+python flythrough.py ~/DroneDEM_runs/full --auto-path --no-bank
 python reconstruction_runner.py flythrough full
 python ortho_clean.py ~/DroneDEM_runs/full --gap 100
 ```
@@ -251,11 +267,13 @@ Reconstruction runs are kept in `~/DroneDEM_runs/<name>/`:
 - **results/orthomosaic_clean.tif**: the cleaned orthomosaic. Gaps that no photo saw are filled
   with borrowed texture, so treat those areas as illustration
 - **products/flythrough_orthomosaic.mp4**, **flythrough_dem.mp4**: fly-through videos that follow
-- **products/flythrough_orthomosaic_high.mp4**, **flythrough_dem_high.mp4**: 8K fly-through videos
   the same camera path
+- **products/flythrough_orthomosaic_high.mp4**, **flythrough_dem_high.mp4**: 8K fly-through videos
 - **results/flythrough_path.json**: camera shots from the Fly-through tab
 - **results/landscape_dem.tif**, **landscape_naip.tif**: USGS elevation and aerial imagery
   around the survey, used when the Fly-through tab fills the surrounding landscape
+- **results/landscape_custom_dem.tif**, **landscape_custom_image.tif**: elevation and imagery
+  you imported to replace those layers
 - **check.json**, **log.txt**: check results and the full log
 
 ### Accuracy

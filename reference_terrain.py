@@ -48,11 +48,17 @@ def _fetch_usgs(bounds, crs: str, path: Path, pixel: float) -> Path:
     if data[:2] not in (b"II", b"MM"):
         raise TerrainError("USGS did not return a map")
     path.write_bytes(data)
+    check_usgs(path)
+    return path
+
+
+def check_usgs(path: Path) -> None:
+    """Raise TerrainError when a USGS download holds no real elevation."""
     with __import__("rasterio").open(path) as src:
         sample = src.read(1, masked=True)
-        if sample.count() < 10:
+        # Outside its coverage the service sends a flat sheet of zeros.
+        if sample.count() < 10 or float(sample.max()) == float(sample.min()):
             raise TerrainError("USGS has no elevation here")
-    return path
 
 
 def _tile_name(lat: float, lon: float, glo30: bool) -> str:
